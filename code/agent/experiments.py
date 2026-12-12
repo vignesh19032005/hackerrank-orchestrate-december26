@@ -1,0 +1,148 @@
+"""Completed A/B results and the cost and timing of a proposed test. All arithmetic is here."""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import date, timedelta
+from typing import Any
+
+from agent.db import Dataset, Request, Row
+from agent.interpret import NoteRules, QuestionRules
+from agent.metrics import Candidate, build_candidate
+
+
+def completed_tests(data: Dataset, request: Request) -> list[dict[str, Any]]:
+    """Comparisons with at least two arms delivered in an eligible scope of this case."""
+    found: dict[str, dict[str, list[tuple[Row, Row]]]] = {}
+    notes: dict[str, Row] = {}
+    for scope in data.scopes(request.case_id):
+        for delivery in data.deliveries(scope["scope_id"], request.as_of):
+            for test in data.tests(delivery["delivery_id"], request.as_of):
+                arms = found.setdefault(test["comparison_id"], {})
+                arms.setdefault(test["arm_id"], []).append((scope, delivery))
+                notes[test["comparison_id"]] = test
+    results = []
+    for comparison_id, arms in sorted(found.items()):
+        if len(arms) < 2:
+            continue
+        summaries = []
+        for arm_id, pairs in sorted(arms.items()):
+            pooled = build_candidate(data, request, pairs[0][0], [d for _, d in pairs])
+            summaries.append(_arm_summary(arm_id, request, pooled))
+        results.append(
+            {
+                "comparison_id": comparison_id,
+                "arms": summaries,
+                "changed_element": notes[comparison_id]["changed_element"],
+                "held_fixed": notes[comparison_id]["held_fixed"],
+                "assignment": notes[comparison_id]["assignment_method"],
+            }
+        )
+    return results
+
+
+def _arm_summary(arm_id: str, request: Request, pooled: Candidate) -> dict[str, Any]:
+    return {
+        "arm_id": arm_id,
+        "ad_id": pooled.ad_id,
+        "scope_id": pooled.scope_id,
+        "delivery_ids": pooled.delivery_ids,
+        "report_ids": pooled.report_ids,
+        "spend_usd": pooled.spend_usd,
+        "outcomes": pooled.outcomes,
+        "cost_per_outcome": pooled.cost_per_outcome(),
+        "secondary_pct": pooled.rate_pct,
+        "secondary_status": pooled.secondary_status,
+        "meets_limit": pooled.meets_limit(request),
+    }
+
+
+def result_text(request: Request, test: dict[str, Any]) -> str:
+    """One factual sentence per arm, safe to quote."""
+    parts = []
+    for arm in test["arms"]:
+        cost = (
+            f"${arm['cost_per_outcome']} per outcome ({arm['outcomes']} on ${arm['spend_usd']:g})"
+            if arm["cost_per_outcome"] is not None
+            else f"no cost per outcome yet (${arm['spend_usd']:g} spent)"
+        )
+        if arm["secondary_pct"] is None:
+            check = f"{request.secondary_metric} {arm['secondary_status']}"
+        else:
+            verdict = "passes" if arm["meets_limit"] else "fails"
+            check = f"{request.secondary_metric} {arm['secondary_pct']}% {verdict}"
+        parts.append(f"{arm['arm_id']} ({arm['ad_id']}): {cost}, {check}.")
+    return " ".join(parts)
+
+
+def price_test(
+    request: Request,
+    rules: QuestionRules,
+    notes: list[NoteRules],
+    rollout_usd: float,
+) -> dict[str, Any]:
+    """Cost, budget fit and timing of a two-arm test, if prices were quoted."""
+    terms = next((n.test_terms for n in notes if n.test_terms), {})
+    media = rules.test_media_per_arm_usd or float(terms.get("media_per_arm_usd") or 0)
+    if not media:
+        return {}
+    fee = rules.test_setup_fee_usd or float(terms.get("setup_fee_usd") or 0)
+    cost = round(2 * media + fee, 2)
+    available = round(request.budget_usd - rollout_usd, 2)
+    priced: dict[str, Any] = {
+        "estimated_cost_usd": cost,
+        "available_for_test_usd": available,
+        "fits_budget": cost <= available + 1e-9,
+    }
+    ready = _ready_date(terms)
+    if ready and rules.result_needed_by:
+        priced["result_ready_date"] = ready.isoformat()
+        priced["fits_deadline"] = ready.isoformat() <= rules.result_needed_by
+    size = float(terms.get("recipients_per_arm") or 0)
+    if size:
+        priced["recipients_per_arm"] = int(size)
+        available_people = float(terms.get("available_per_arm") or 0)
+        if available_people:
+            priced["fits_audience"] = size <= available_people
+    return priced
+
+
+def reference_findings(data: Dataset, request: Request) -> list[tuple[str, str]]:
+    """Judge each delivery the request names as a reference: can it compare on the goal?"""
+    named = set(re.findall(r"\bdelivery_\d+\b", request.question))
+    findings = []
+    for scope in data.scopes(request.case_id):
+        for row in data.deliveries(scope["scope_id"], request.as_of):
+            if row["delivery_id"] not in named:
+                continue
+            reports = data.funnel(row["delivery_id"], request.as_of)
+            events = sorted({r["event"] for r in reports})
+            gaps = []
+            if not data.outcome(row["delivery_id"], request.success_event, request.as_of):
+                seen = ", ".join(events) or "nothing"
+                gaps.append(f"it reports {seen}, not {request.success_event}")
+            if not data.secondary(row["delivery_id"], request.secondary_metric, request.as_of):
+                gaps.append(f"it has no {request.secondary_metric}")
+            if not scope["eligible"]:
+                gaps.append("its placement is not eligible for this request")
+            verdict = (
+                f"is NOT a usable benchmark: {'; '.join(gaps)}."
+                if gaps
+                else "measures the same goal and limit in an eligible placement."
+            )
+            findings.append((row["delivery_id"], f"Reference {row['delivery_id']} {verdict}"))
+    return findings
+
+
+def _ready_date(terms: dict[str, Any]) -> date | None:
+    """Start date is day zero; add delivery days, then review days."""
+    size = float(terms.get("recipients_per_arm") or 0)
+    daily = float(terms.get("daily_per_arm") or 0)
+    try:
+        start = date.fromisoformat(str(terms.get("start_date", "")))
+    except ValueError:
+        return None
+    if not size or not daily:
+        return None
+    return start + timedelta(days=math.ceil(size / daily) + int(terms.get("review_days") or 0))

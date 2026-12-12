@@ -1,0 +1,7 @@
+# Runtime. Everything else is the Python 3.12 standard library.
+pillow==12.3.0
+
+# Development checks
+pytest==9.1.1
+ruff==0.17.7
+mypy==2.4.1
