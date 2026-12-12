@@ -26,6 +26,11 @@ def write_evaluation(path: Path, results: list[dict[str, Any]], judge_model: str
         "- REVIEW: every rule check passed; the judge questioned the wording.",
         "- FAIL: a rule check failed.",
         "",
+        "How to read REVIEW: it is the opinion of a small local model about wording, not a rule",
+        "breach. Hand checks of flagged rows found some real wording problems and also some",
+        "judge mistakes, such as disputing a correct unallocated amount. Money, caps, limits and",
+        "cited records are decided by the rule checks, which do not depend on the judge.",
+        "",
         f"Cases: {len(results)}. PASS {counts['PASS']}, REVIEW {counts['REVIEW']}, "
         f"FAIL {counts['FAIL']}.",
         "",

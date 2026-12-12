@@ -87,8 +87,9 @@ def reports(requests: list[Request]) -> list[str]:
         problems.append(f"evaluation.md has {len(verdicts)} of {len(wanted)} verdicts")
     traces = {p.stem for p in SETTINGS.trace_dir.glob("*.json")}
     if traces != wanted:
-        problems.append(f"traces: {len(traces & wanted)} of {len(wanted)}, "
-                        f"{len(traces - wanted)} unexpected")
+        problems.append(
+            f"traces: {len(traces & wanted)} of {len(wanted)}, {len(traces - wanted)} unexpected"
+        )
     if "total" not in (EVAL_DIR / "usage_report.md").read_text(encoding="utf-8"):
         problems.append("usage_report.md has no totals")
     stats = json.loads((EVAL_DIR / "run_stats.json").read_text(encoding="utf-8"))

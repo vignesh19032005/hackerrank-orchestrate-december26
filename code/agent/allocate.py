@@ -122,9 +122,7 @@ def best_booking(
     elif request.objective == "max_confirmed_outcomes":
         quotes.sort(key=lambda q: (-q.projected_outcomes, q.price_usd, q.candidate.ad_id))
     else:
-        quotes.sort(
-            key=lambda q: (q.price_usd / max(q.projected_outcomes, 1), q.candidate.ad_id)
-        )
+        quotes.sort(key=lambda q: (q.price_usd / max(q.projected_outcomes, 1), q.candidate.ad_id))
     if not quotes:
         return []
     top = quotes[0]

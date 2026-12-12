@@ -7,12 +7,13 @@ from typing import Any
 
 from agent.allocate import Allocation, Terms
 from agent.db import Dataset, Request
+from agent.leftover import claims_waiting
 from agent.metrics import Candidate
 
 MIN_RATIONALE_CHARS = 60
 _AD_ID = re.compile(r"\bad_\d+\b")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
-_RECORD_ID = re.compile(r"\b[a-z][a-z-]*_\d+\b")
+_RECORD_ID = re.compile(r"\b[a-z][a-z-]*_\d+\b|\b(?:ad|scope|delivery) \d+\b", re.I)
 _MONEY_OR_RATE = re.compile(r"\$\s?\d[\d.]*|\d+(?:\.\d+)?\s?%")
 SMALL_COUNT = 12
 
@@ -65,8 +66,10 @@ def _supported(figure: float, stated: list[float]) -> bool:
     return any(abs(figure - s) < 0.011 or figure in (round(s, 1), round(s)) for s in stated)
 
 
-def text_problems(rationale: str, facts: str, known_ads: set[str]) -> list[str]:
-    """Catch blank text, unknown ads and figures that are not in the evidence."""
+def text_problems(
+    rationale: str, facts: str, known_ads: set[str], may_wait: bool = True
+) -> list[str]:
+    """Catch blank text, unknown ads, invented figures and invented waiting."""
     problems = []
     if len(rationale.strip()) < MIN_RATIONALE_CHARS:
         problems.append("the rationale is too short to explain the decision")
@@ -77,6 +80,10 @@ def text_problems(rationale: str, facts: str, known_ads: set[str]) -> list[str]:
     invented = [f for f in _figures_to_check(rationale) if not _supported(f, stated)]
     if invented:
         problems.append(f"these figures are not in the evidence: {invented}")
+    if not may_wait and claims_waiting(rationale):
+        problems.append(
+            "nothing is pending or waiting in this case: give the calculated reason instead"
+        )
     return problems
 
 

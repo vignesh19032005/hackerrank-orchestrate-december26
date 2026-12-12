@@ -11,9 +11,7 @@ CODE_DIR = Path(__file__).resolve().parent
 
 def _load_env_file() -> None:
     """Read KEY=value lines from a local .env file. Real environment variables win."""
-    path = next(
-        (p for p in (CODE_DIR.parent / ".env", CODE_DIR / ".env") if p.is_file()), None
-    )
+    path = next((p for p in (CODE_DIR.parent / ".env", CODE_DIR / ".env") if p.is_file()), None)
     if path is None:
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -42,9 +40,7 @@ class Settings:
 
     data_dir: Path = _default_data_dir()
     output_path: Path = CODE_DIR.parent / "output.csv"
-    trace_dir: Path = Path(
-        os.environ.get("CAMPAIGN_TRACE_DIR", CODE_DIR / "evaluation" / "traces")
-    )
+    trace_dir: Path = Path(os.environ.get("CAMPAIGN_TRACE_DIR", CODE_DIR / "evaluation" / "traces"))
     cache_dir: Path = CODE_DIR / ".cache"
     use_cache: bool = os.environ.get("CAMPAIGN_NO_CACHE") != "1"
     ollama_host: str = os.environ.get("CAMPAIGN_OLLAMA_HOST", "http://[::1]:11434")

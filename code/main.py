@@ -86,5 +86,6 @@ def main() -> None:
     for writer in writers:
         log.info("writer %s %s", writer.model, writer.usage)
 
+
 if __name__ == "__main__":
     main()

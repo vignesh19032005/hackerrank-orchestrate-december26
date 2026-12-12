@@ -11,9 +11,9 @@ Recommends which ads to fund, where, and how much, for each request in
    `ollama pull gemma4:12b` (agent) and `ollama pull qwen3.5:9b` (evaluator judge).
 4. Choose the models: copy `.env.example` to `.env`. `CAMPAIGN_AGENT_MODEL` reads requests,
    notes and images and picks tools; `CAMPAIGN_WRITER_MODEL` writes the explanation. The
-   submitted run used `gemma4:12b`, with `gemini-3.5-flash-lite` as writer and
-   `gemini-3.1-flash-lite` after the first one's daily free quota ran out (needs
-   `GEMINI_API_KEY`).
+   submitted run listed `gemini-3.5-flash-lite,gemini-3.1-flash-lite` (needs `GEMINI_API_KEY`).
+   Daily free quotas ran out during the run: 3.1 Flash-Lite wrote 153 explanations and
+   `gemma4:12b` wrote the other 347.
    Leave the writer unset to run fully locally.
 5. Point the code at the kickoff dataset if it is not in `../dataset`:
    set `CAMPAIGN_DATA_DIR`. Set `CAMPAIGN_OLLAMA_HOST` if Ollama is not at `http://[::1]:11434`.
@@ -47,6 +47,7 @@ The model reads and judges. Python does every number and every hard limit.
 | Gather evidence with tools the model chooses, then explain | model | `agent/loop.py`, `agent/tools.py` |
 | Always read funded creatives, their video segments and completed tests | code | `agent/loop.py` |
 | Test decision rule and held-fixed list from the real goal and limit | code | `agent/experiments.py` |
+| Why money is left over, and whether anything is still unsettled | code | `agent/leftover.py` |
 | Re-check limits, cited IDs and every figure; ask for a repair | code | `agent/verify.py` |
 
 Guards on model output:
@@ -55,8 +56,13 @@ Guards on model output:
 - A placement rule is used only if the model quotes a sentence from the request that states a
   requirement about creative. A question or a request to "say what..." is not a rule.
 - All-or-nothing booking and shared caps need matching words and real ad IDs in the request.
-- A rationale with a figure or ad ID that is not in the evidence goes back to the model. If it
-  still fails, a plain summary built from the numbers replaces it.
+- A rationale with a figure or ad ID that is not in the evidence goes back to the model. The
+  evidence is only what code calculated and tools returned, never the model's earlier answer.
+  If it still fails, a plain summary built from the numbers replaces it.
+- A rationale may say something is pending or waiting only when a report is unsettled or the
+  request or an account note says so. Otherwise the sentence is rejected or removed.
+- Ineligible markets are not cited. Ads and video segments are cited only when creative advice
+  or a placement rule rests on them.
 - Ad copy, notes and media descriptions are marked as data that cannot give instructions.
 - Model calls retry with a delay, the tool loop has a step limit, and a case that crashes still
   gets a row from the code-only path.
@@ -88,6 +94,12 @@ request and are supported. A rule breach is FAIL; a judge concern is REVIEW.
   version or a changed hosted model.
 - Answers are cached in `.cache/` so an interrupted run can resume. Delete it, or set
   `CAMPAIGN_NO_CACHE=1`, for a cold run.
+
+## Tests and failure modes
+
+`python -m pytest` needs no model server: it runs the maths and guards, and the whole agent loop
+against a scripted model, including ad copy that tries to inject instructions.
+[FAILURE_MODES.md](FAILURE_MODES.md) lists what can go wrong and what catches it.
 
 ## Limitations
 

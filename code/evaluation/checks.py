@@ -151,7 +151,6 @@ def row_problems(data: Dataset, request: Request, row: Row) -> dict[str, list[st
     ads = {a["ad_id"] for a in data.ads.values() if a["campaign_id"] == request.campaign_id}
     return {
         "evidence": evidence_problems(data, request, parsed["evidence_refs_json"], allocations),
-        "reasoning": comparison_problems(parsed["comparisons_json"])
-        + rationale_problems(row, ads),
+        "reasoning": comparison_problems(parsed["comparisons_json"]) + rationale_problems(row, ads),
         "decision": decision_problems(data, request, row, allocations),
     }

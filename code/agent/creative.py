@@ -43,8 +43,21 @@ def frame_times(duration: float) -> list[float]:
 
 def extract_frame(video: Path, second: float, target: Path) -> None:
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", str(second), "-i", str(video), "-frames:v", "1",
-         "-vf", f"scale={FRAME_WIDTH}:-2", "-y", str(target)],
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-ss",
+            str(second),
+            "-i",
+            str(video),
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={FRAME_WIDTH}:-2",
+            "-y",
+            str(target),
+        ],
         check=True,
         timeout=120,
     )

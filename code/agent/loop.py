@@ -20,11 +20,12 @@ from agent.experiments import (
     result_text,
 )
 from agent.interpret import NoteRules, QuestionRules, prompt, read_note, read_question
+from agent.leftover import may_mention_waiting, waiting_items, why_left, without_waiting
 from agent.llm import Message, ModelError, OllamaClient
 from agent.metrics import Candidate, candidates
 from agent.output import allocation_record, build_row, metric_record
 from agent.tools import TOOL_SPECS, Toolbox
-from agent.verify import filtered_sources, plan_problems, text_problems
+from agent.verify import MIN_RATIONALE_CHARS, filtered_sources, plan_problems, text_problems
 from config import Settings
 
 log = logging.getLogger(__name__)
@@ -58,7 +59,9 @@ ANSWER_SCHEMA = {
 }
 
 _CREATIVE_ASK = re.compile(
-    r"\b(creative|refresh|edit|visible|render|artwork|shot|opening|caption|video)\b", re.I
+    r"\b(refresh|edit|rewrite|re-?shoot|next (shot|version|edit|creative|treatment)|"
+    r"keep visible|should .{0,40}\b(keep|change|show))\b",
+    re.I,
 )
 
 NoteMap = dict[tuple[str, str], NoteRules]
@@ -92,15 +95,18 @@ class CampaignAgent:
         trace["plan"] = [allocation_record(a) for a in plan]
         toolbox = Toolbox(self.data, self.viewer, request, options)
         facts = self._facts(request, rules, terms, options, plan, notes)
-        answer = self._explain(request, facts, toolbox, options, plan, trace)
+        may_wait = self._may_wait(request, options)
+        answer = self._explain(request, facts, toolbox, options, plan, trace, may_wait)
         tests = completed_tests(self.data, request)
-        evidence = self._evidence(request, options, plan, tests, toolbox)
-        known = {e["source_id"] for e in evidence}
+        read = self._evidence(request, options, plan, tests, toolbox)
         creative = [
             {**item, "ad_variant_id": item.get("ad_variant_id") or None}
-            for item in filtered_sources(answer.get("creative_recommendations", []), known)
+            for item in filtered_sources(
+                answer.get("creative_recommendations", []), {e["source_id"] for e in read}
+            )
             if _asks_about_creative(request, rules)
         ]
+        evidence = _supporting(read, creative, bool(rules.required_creative or creative))
         row = build_row(
             request,
             plan,
@@ -126,10 +132,19 @@ class CampaignAgent:
             [],
             self._comparisons(request, QuestionRules(), plan, {}, tests, {}),
             self._evidence(request, options, plan, tests, toolbox),
-            self._summary(request, options, plan),
+            self._summary(request, options, plan, terms),
         )
         trace = {"case_id": request.case_id, "steps": [], "degraded": [f"agent failed: {error}"]}
         return row, trace
+
+    def _may_wait(self, request: Request, options: list[Candidate]) -> bool:
+        texts = [request.question]
+        texts += [text for _, text in reference_findings(self.data, request)]
+        for option in options:
+            limit = current_limit(self.data, option, request.as_of)
+            if limit:
+                texts.append(limit["reason"])
+        return may_mention_waiting(waiting_items(request, options), texts)
 
     def _read_rules(self, request: Request, trace: dict[str, Any]) -> QuestionRules:
         try:
@@ -261,10 +276,14 @@ class CampaignAgent:
         funded = ", ".join(f"{a.ad_id} in {a.scope_id} ${a.amount_usd:g}" for a in plan)
         rollout = sum(a.amount_usd for a in plan)
         lines.append(
-            f"Plan (final): {funded or 'nothing'}. "
-            f"Unallocated ${request.budget_usd - rollout:g}."
+            f"Plan (final): {funded or 'nothing'}. Unallocated ${request.budget_usd - rollout:g}."
         )
         lines += [text for _, text in reference_findings(self.data, request)]
+        left = why_left(self.data, request, terms, options, plan)
+        if left:
+            lines.append(f"Why money is left over (calculated): {'; '.join(left)}.")
+        waiting = waiting_items(request, options)
+        lines.append(f"Results not settled yet: {'; '.join(waiting) or 'none'}.")
         if _asks_about_creative(request, rules):
             lines.append(
                 "The request asks about creative: give at least one creative_recommendations "
@@ -308,6 +327,7 @@ class CampaignAgent:
         options: list[Candidate],
         plan: list[Allocation],
         trace: dict[str, Any],
+        may_wait: bool,
     ) -> dict[str, Any]:
         """Look at the evidence, let the model ask for more, then write and verify."""
         try:
@@ -318,13 +338,19 @@ class CampaignAgent:
             ]
             self._gather(messages, toolbox, trace)
             known = {o.ad_id for o in options} | set(toolbox.sources)
-            answer = self._write_with_fallback(messages, known, trace)
+            answer = self._write_with_fallback(messages, known, trace, may_wait)
         except ModelError as error:
             trace["degraded"].append(f"explanation unavailable: {error}")
             return {"rationale": self._summary(request, options, plan)}
         if answer.pop("unverified", False):
-            trace["degraded"].append("rationale failed verification; used calculated summary")
-            answer["rationale"] = self._summary(request, options, plan)
+            trimmed = "" if may_wait else without_waiting(answer.get("rationale", ""))
+            evidence = _evidence_text(messages)
+            if len(trimmed) >= MIN_RATIONALE_CHARS and not text_problems(trimmed, evidence, known):
+                trace["steps"].append({"tool": "removed_waiting_claim"})
+                answer["rationale"] = trimmed
+            else:
+                trace["degraded"].append("rationale failed verification; used calculated summary")
+                answer["rationale"] = self._summary(request, options, plan)
         return answer
 
     def _inspect_funded(
@@ -344,17 +370,17 @@ class CampaignAgent:
         return "\n\nAlready looked up:\n" + "\n".join(parts)
 
     def _write_with_fallback(
-        self, messages: list[Message], known: set[str], trace: dict[str, Any]
+        self, messages: list[Message], known: set[str], trace: dict[str, Any], may_wait: bool
     ) -> dict[str, Any]:
         """Try each writer in order; the agent model writes if none is available."""
         for writer in self.writers:
             try:
-                return self._write(writer, messages, known, trace)
+                return self._write(writer, messages, known, trace, may_wait)
             except ModelError as error:
                 trace["steps"].append(
                     {"tool": "writer_unavailable", "model": writer.model, "error": str(error)[:200]}
                 )
-        return self._write(self.llm, messages, known, trace)
+        return self._write(self.llm, messages, known, trace, may_wait)
 
     def _write(
         self,
@@ -362,17 +388,18 @@ class CampaignAgent:
         messages: list[Message],
         known: set[str],
         trace: dict[str, Any],
+        may_wait: bool,
     ) -> dict[str, Any]:
         """Structured answer that must pass the text checks."""
         if writer is self.llm:
             history = [*messages, {"role": "user", "content": prompt("final_answer")}]
         else:
             history = _as_single_request(messages)
+        evidence = _evidence_text(messages)
         answer: dict[str, Any] = {}
         for attempt in range(self.settings.max_retries):
             answer = writer.structured(history, ANSWER_SCHEMA, max_tokens=1400)
-            evidence = "\n".join(str(m.get("content", "")) for m in history)
-            problems = text_problems(answer.get("rationale", ""), evidence, known)
+            problems = text_problems(answer.get("rationale", ""), evidence, known, may_wait)
             trace["steps"].append(
                 {
                     "tool": "verify_answer",
@@ -403,9 +430,7 @@ class CampaignAgent:
                 arguments = call["function"].get("arguments") or {}
                 signature = f"{name}:{json.dumps(arguments, sort_keys=True)}"
                 result = (
-                    "already provided above"
-                    if signature in seen
-                    else toolbox.run(name, arguments)
+                    "already provided above" if signature in seen else toolbox.run(name, arguments)
                 )
                 seen.add(signature)
                 trace["steps"].append(
@@ -414,7 +439,11 @@ class CampaignAgent:
                 messages.append({"role": "tool", "tool_name": name, "content": result})
 
     def _summary(
-        self, request: Request, options: list[Candidate], plan: list[Allocation]
+        self,
+        request: Request,
+        options: list[Candidate],
+        plan: list[Allocation],
+        terms: Terms | None = None,
     ) -> str:
         """Plain factual explanation used only if the model's text cannot be trusted."""
         by_key = {(c.ad_id, c.scope_id): c for c in options}
@@ -430,7 +459,10 @@ class CampaignAgent:
         if failed:
             parts.append(f"Over the limit: {', '.join(failed)}.")
         left = request.budget_usd - sum(a.amount_usd for a in plan)
-        parts.append(f"${left:g} stays unallocated for lack of further supported room.")
+        if left >= 0.01:
+            reasons = why_left(self.data, request, terms or Terms(), options, plan)
+            why = "; ".join(reasons) or "no eligible market can take it"
+            parts.append(f"${left:g} stays unallocated: {why}.")
         return " ".join(parts)
 
     def _comparisons(
@@ -489,10 +521,10 @@ class CampaignAgent:
             f"cutoff {request.as_of}"
         }
         for scope in self.data.scopes(request.case_id):
-            state = (
-                f"eligible, cap ${scope['max_spend_usd']}" if scope["eligible"] else "not eligible"
-            )
-            refs[scope["scope_id"]] = f"{scope['region']}: {state}"
+            if scope["eligible"]:
+                refs[scope["scope_id"]] = (
+                    f"{scope['region']}: eligible, cap ${scope['max_spend_usd']}"
+                )
         funded = {(a.ad_id, a.scope_id) for a in plan}
         for option in options:
             refs.update(self._report_refs(request, option))
@@ -530,6 +562,11 @@ class CampaignAgent:
         return refs
 
 
+def _evidence_text(messages: list[Message]) -> str:
+    """Only what was looked up or calculated: never the model's own words or prompt examples."""
+    return "\n".join(str(m.get("content", "")) for m in messages if m["role"] in ("user", "tool"))
+
+
 def _as_single_request(messages: list[Message]) -> list[Message]:
     """Restate the gathered evidence as one request, so any model can write from it."""
     evidence = "\n\n".join(
@@ -538,6 +575,22 @@ def _as_single_request(messages: list[Message]) -> list[Message]:
     extra = f"\n\nMore evidence:\n{evidence}" if evidence else ""
     body = f"{messages[1]['content']}{extra}\n\n{prompt('final_answer')}"
     return [messages[0], {"role": "user", "content": body}]
+
+
+def _supporting(
+    refs: list[dict[str, str]], creative: list[dict[str, Any]], about_creative: bool
+) -> list[dict[str, str]]:
+    """Keep a creative source only when some advice or placement rule rests on it."""
+    used = {c.get("source_id") for c in creative} | {c.get("ad_variant_id") for c in creative}
+    kept = []
+    for ref in refs:
+        kind = ref["source_id"].rsplit("_", 1)[0]
+        if kind == "video-segment" and ref["source_id"] not in used:
+            continue
+        if kind == "ad" and not (about_creative or ref["source_id"] in used):
+            continue
+        kept.append(ref)
+    return kept
 
 
 def _asks_about_creative(request: Request, rules: QuestionRules) -> bool:
