@@ -108,6 +108,44 @@ def price_test(
     return priced
 
 
+HELD_FIXED = ["audience", "placement", "offer", "call to action", "copy", "media", "spend per arm"]
+
+
+_SAME_ELEMENT = {
+    "media": r"video|image|opening|shot|scene|frame|visual|media",
+    "copy": r"copy|caption|headline|text|line|wording",
+    "call to action": r"button|cta|call to action",
+}
+
+
+def held_fixed(varied: list[str]) -> list[str]:
+    """Everything a clean test keeps the same: all of the list except what is being changed."""
+    changed = " ".join(varied).lower()
+    return [
+        item
+        for item in HELD_FIXED
+        if item not in changed and not re.search(rf"\b({_SAME_ELEMENT.get(item, item)})", changed)
+    ]
+
+
+def decision_rule(request: Request, funded: list[Candidate]) -> str:
+    """When to switch, stated with the client's real goal, limit and current best figure."""
+    event = request.success_event.replace("_", " ")
+    costs = [c for c in (f.cost_per_outcome() for f in funded) if c is not None]
+    if request.objective == "cost_per_outcome" and costs:
+        goal = f"costs less than ${min(costs):g} per {event}"
+    elif request.objective == "net_value":
+        goal = "returns more net value per dollar than the current ad"
+    else:
+        goal = f"delivers more {event} per dollar than the current ad"
+    metric = request.secondary_metric.replace("_", " ")
+    bound = "at or below" if request.secondary_operator == "<=" else "at or above"
+    return (
+        f"Switch to the new version only if it {goal} and keeps {metric} {bound} "
+        f"{request.secondary_limit_pct:g}% once both arms have settled."
+    )
+
+
 def reference_findings(data: Dataset, request: Request) -> list[tuple[str, str]]:
     """Judge each delivery the request names as a reference: can it compare on the goal?"""
     named = set(re.findall(r"\bdelivery_\d+\b", request.question))

@@ -10,12 +10,17 @@ from typing import Any
 
 from agent.db import Row
 from agent.interpret import prompt
-from agent.llm import ModelError, OllamaClient, image_payload
+from agent.llm import Message, ModelError, OllamaClient, image_payload
 
 log = logging.getLogger(__name__)
 
 MAX_FRAMES = 8
 FRAME_WIDTH = 512
+_VERDICT: dict[str, Any] = {
+    "type": "object",
+    "properties": {"reason": {"type": "string"}, "satisfies": {"type": "boolean"}},
+    "required": ["reason", "satisfies"],
+}
 
 
 def video_seconds(path: Path) -> float:
@@ -114,33 +119,37 @@ class CreativeViewer:
             f"media: {self.describe(ad)}"
             for ad in ads
         )
+        item = {
+            "type": "object",
+            "properties": {"ad_id": {"type": "string"}, **_VERDICT["properties"]},
+            "required": ["ad_id", *_VERDICT["required"]],
+        }
         schema = {
             "type": "object",
-            "properties": {
-                "ads": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "ad_id": {"type": "string"},
-                            "reason": {"type": "string"},
-                            "satisfies": {"type": "boolean"},
-                        },
-                        "required": ["ad_id", "reason", "satisfies"],
-                    },
-                }
-            },
+            "properties": {"ads": {"type": "array", "items": item}},
             "required": ["ads"],
         }
-        raw = self.llm.structured(
-            [
-                {"role": "system", "content": prompt("creative_match")},
-                {
-                    "role": "user",
-                    "content": f"Requirement: {requirement}\n\n<ads>\n{listing}\n</ads>",
-                },
-            ],
-            schema,
-            max_tokens=900,
-        )
-        return {item["ad_id"]: item for item in raw.get("ads", [])}
+        messages = [
+            {"role": "system", "content": prompt("creative_match")},
+            {
+                "role": "user",
+                "content": f"Requirement: {requirement}\n\n<ads>\n{listing}\n</ads>",
+            },
+        ]
+        raw = self.llm.structured(messages, schema, max_tokens=900)
+        verdicts = {entry["ad_id"]: entry for entry in raw.get("ads", [])}
+        return verdicts or self._one_verdict_each(messages, [ad["ad_id"] for ad in ads])
+
+    def _one_verdict_each(
+        self, messages: list[Message], ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Used when the model listed no ad: the schema now demands an answer per ad."""
+        schema = {
+            "type": "object",
+            "properties": {i: _VERDICT for i in ids},
+            "required": ids,
+        }
+        raw = self.llm.structured(messages, schema, max_tokens=900)
+        if not all(isinstance(raw.get(i), dict) for i in ids):
+            raise ModelError("no verdict for every ad")
+        return {i: raw[i] for i in ids}

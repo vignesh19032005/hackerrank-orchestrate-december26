@@ -11,7 +11,10 @@ from agent.metrics import Candidate
 
 MIN_RATIONALE_CHARS = 60
 _AD_ID = re.compile(r"\bad_\d+\b")
-_FIGURE = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)|(\d+(?:\.\d+)?)\s?%")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_RECORD_ID = re.compile(r"\b[a-z][a-z-]*_\d+\b")
+_MONEY_OR_RATE = re.compile(r"\$\s?\d[\d.]*|\d+(?:\.\d+)?\s?%")
+SMALL_COUNT = 12
 
 
 def plan_problems(
@@ -45,8 +48,21 @@ def plan_problems(
     return problems
 
 
-def _figures(text: str) -> set[float]:
-    return {float((a or b).replace(",", "")) for a, b in _FIGURE.findall(text)}
+def _numbers(text: str) -> list[float]:
+    """Every number in the text, ignoring the digits inside record IDs."""
+    return [float(x) for x in _NUMBER.findall(_RECORD_ID.sub(" ", text.replace(",", "")))]
+
+
+def _figures_to_check(text: str) -> list[float]:
+    """Every money amount and percentage, plus other numbers too large to be a simple count."""
+    plain = text.replace(",", "")
+    priced = [x for match in _MONEY_OR_RATE.findall(plain) for x in _numbers(match)]
+    others = _numbers(_MONEY_OR_RATE.sub(" ", plain))
+    return priced + [n for n in others if not (n.is_integer() and n <= SMALL_COUNT)]
+
+
+def _supported(figure: float, stated: list[float]) -> bool:
+    return any(abs(figure - s) < 0.011 or figure in (round(s, 1), round(s)) for s in stated)
 
 
 def text_problems(rationale: str, facts: str, known_ads: set[str]) -> list[str]:
@@ -57,8 +73,8 @@ def text_problems(rationale: str, facts: str, known_ads: set[str]) -> list[str]:
     unknown = sorted(set(_AD_ID.findall(rationale)) - known_ads)
     if unknown:
         problems.append(f"these ads are not part of this case: {', '.join(unknown)}")
-    stated = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", facts.replace(",", ""))]
-    invented = [f for f in _figures(rationale) if not any(abs(f - s) < 0.011 for s in stated)]
+    stated = _numbers(facts)
+    invented = [f for f in _figures_to_check(rationale) if not _supported(f, stated)]
     if invented:
         problems.append(f"these figures are not in the evidence: {invented}")
     return problems

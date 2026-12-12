@@ -21,6 +21,7 @@ from agent.interpret import prompt
 from agent.llm import ModelError, OllamaClient, Usage
 from config import SETTINGS
 from evaluation.checks import row_problems
+from evaluation.facts import judge_facts
 from evaluation.report import write_evaluation, write_usage
 
 log = logging.getLogger("campaign-eval")
@@ -36,13 +37,14 @@ JUDGE_SCHEMA = {
     },
     "required": ["answers_request", "claims_supported", "problem"],
 }
-MAX_FACT_CHARS = 6000
+MAX_FACT_CHARS = 16000
 
 
-def judge(llm: OllamaClient, request: Request, row: dict[str, str]) -> dict[str, Any]:
+def judge(
+    llm: OllamaClient, data: Dataset, request: Request, row: dict[str, str]
+) -> dict[str, Any]:
     """A second model, not the author, reads the words against the cited facts."""
-    refs = json.loads(row["evidence_refs_json"])
-    facts = "\n".join(f"{r['source_id']}: {r['detail']}" for r in refs)[:MAX_FACT_CHARS]
+    facts = judge_facts(data, request, row)[:MAX_FACT_CHARS]
     content = (
         f"<request>{request.question}</request>\n<facts>\n{facts}\n</facts>\n"
         f"<plan>{row['allocations_json']}</plan>\n"
@@ -74,7 +76,7 @@ def evaluate(
             results.append({"case_id": request.case_id, "verdict": "FAIL", "notes": "no row"})
             continue
         problems = row_problems(data, request, row)
-        opinion = judge(llm, request, row) if llm else None
+        opinion = judge(llm, data, request, row) if llm else None
         results.append({**_verdict(request, problems, opinion), "steps": _steps(request.case_id)})
         if index % 25 == 0:
             log.info("evaluated %s/%s", index, len(requests))

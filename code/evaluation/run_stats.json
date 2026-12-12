@@ -1,0 +1,29 @@
+{
+ "requests": 500,
+ "models": [
+  {
+   "role": "agent",
+   "model": "gemma4:12b",
+   "calls": 1662,
+   "input_tokens": 1557760,
+   "output_tokens": 365532,
+   "seconds": 4871.659999999991
+  },
+  {
+   "role": "writer",
+   "model": "gemini-3.5-flash-lite",
+   "calls": 354,
+   "input_tokens": 589988,
+   "output_tokens": 74118,
+   "seconds": 471.22
+  },
+  {
+   "role": "writer",
+   "model": "gemini-3.1-flash-lite",
+   "calls": 259,
+   "input_tokens": 437091,
+   "output_tokens": 189947,
+   "seconds": 1039.38
+  }
+ ]
+}

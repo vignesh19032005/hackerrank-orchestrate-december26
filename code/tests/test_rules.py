@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent.allocate import Terms, allocate, priority
 from agent.db import Dataset, Request
+from agent.experiments import decision_rule, held_fixed
 from agent.interpret import check_question_rules, stated
 from agent.metrics import Candidate, _pool
 from agent.verify import text_problems
@@ -112,3 +113,32 @@ def test_rationale_checks_figures_and_ads() -> None:
     bad = "Fund ad_9 because it costs $2.00 per outcome, well inside the limit the client set."
     assert text_problems(good, facts, {"ad_1"}) == []
     assert len(text_problems(bad, facts, {"ad_1"})) == 2
+
+
+def test_questions_and_requests_are_not_creative_rules() -> None:
+    for text in ("Can the team apply the creative edit in Colorado?", "Say what image must stay."):
+        raw = {"required_creative": "edit", "required_creative_quote": text}
+        assert check_question_rules(raw, text).required_creative == ""
+
+
+def test_decision_rule_and_fixed_list_come_from_code() -> None:
+    funded = [option("a", 40, 10, 1, 90)]
+    rule = decision_rule(request(), funded)
+    assert "$4 per order" in rule and "at or below 8%" in rule
+    assert "media" not in held_fixed(["video opening"])
+    assert "audience" in held_fixed(["video opening"])
+
+
+def test_booking_wording_alone_makes_no_rule() -> None:
+    text = "We can still book ads around the posters. Approve the Houston bookings."
+    raw = {
+        "required_creative": "posters",
+        "required_creative_quote": "We can still book ads around the posters.",
+        "whole_booking_only": True,
+        "shared_cap": {"amount_usd": 200, "ad_ids": ["Houston"]},
+    }
+    rules = check_question_rules(raw, text + " Budget 200.")
+    assert rules.required_creative == ""
+    assert rules.whole_booking_only is False
+    assert rules.shared_cap_usd is None
+    assert "call to action" not in held_fixed(["button"])

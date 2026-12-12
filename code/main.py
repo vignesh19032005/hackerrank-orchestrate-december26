@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent.db import Dataset, load_requests
-from agent.llm import OllamaClient
+from agent.gemini import make_client
 from agent.loop import CampaignAgent
 from agent.output import write_csv
 from config import CODE_DIR, SETTINGS
@@ -44,11 +44,15 @@ def main() -> None:
     partial = bool(args.samples or args.case or args.limit)
     default = SETTINGS.cache_dir / "partial_output.csv" if partial else SETTINGS.output_path
     output = args.output or default
-    llm = OllamaClient(SETTINGS)
-    agent = CampaignAgent(Dataset(SETTINGS.data_dir), llm, SETTINGS)
+    llm = make_client(SETTINGS)
+    names = [n.strip() for n in SETTINGS.writer_model.split(",") if n.strip()]
+    writers = [make_client(SETTINGS, n) for n in names if n != llm.model]
+    agent = CampaignAgent(Dataset(SETTINGS.data_dir), llm, SETTINGS, writers)
+    log.info("agent model %s, writers %s", llm.model, [w.model for w in writers])
     SETTINGS.trace_dir.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     rows = []
+    fallbacks: list[str] = []
     started = time.monotonic()
     for index, request in enumerate(requests, 1):
         try:
@@ -57,6 +61,11 @@ def main() -> None:
             log.exception("%s failed", request.case_id)
             row, trace = agent.fallback(request, repr(error))
         rows.append(row)
+        used = [s["model"] for s in trace["steps"] if s["tool"] == "verify_answer"]
+        if writers and used and used[-1] == llm.model:
+            if not fallbacks:
+                log.warning("FIRST LOCAL FALLBACK at request %s (%s)", index, request.case_id)
+            fallbacks.append(request.case_id)
         (SETTINGS.trace_dir / f"{request.case_id}.json").write_text(
             json.dumps(trace, ensure_ascii=False, indent=1), encoding="utf-8"
         )
@@ -69,10 +78,13 @@ def main() -> None:
             time.monotonic() - started,
         )
     write_csv(output, rows)
+    log.info("local fallbacks: %s of %s requests %s", len(fallbacks), len(rows), fallbacks[:20])
     if not partial:
-        save_run_stats(CODE_DIR / "evaluation", llm.model, llm.usage, len(rows))
-    log.info("wrote %s rows to %s; model usage %s", len(rows), output, llm.usage)
-
+        roles = [("agent", llm)] + [("writer", w) for w in writers if w.usage.calls]
+        save_run_stats(CODE_DIR / "evaluation", roles, len(rows))
+    log.info("wrote %s rows to %s; agent %s", len(rows), output, llm.usage)
+    for writer in writers:
+        log.info("writer %s %s", writer.model, writer.usage)
 
 if __name__ == "__main__":
     main()

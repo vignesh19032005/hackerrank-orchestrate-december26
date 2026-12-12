@@ -42,17 +42,21 @@ def write_evaluation(path: Path, results: list[dict[str, Any]], judge_model: str
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
-def save_run_stats(folder: Path, model: str, usage: Usage, requests: int) -> None:
+def save_run_stats(folder: Path, roles: list[tuple[str, Any]], requests: int) -> None:
     """Called by the agent run, so the report describes the run that made the CSV."""
-    record = {"model": model, "requests": requests, **asdict(usage)}
+    models = [{"role": role, "model": c.model, **asdict(c.usage)} for role, c in roles]
+    record = {"requests": requests, "models": models}
     (folder / RUN_STATS).write_text(json.dumps(record, indent=1), encoding="utf-8")
 
 
-def _row(provider: str, model: str, role: str, usage: dict[str, Any]) -> str:
-    total = usage["input_tokens"] + usage["output_tokens"]
+def _row(entry: dict[str, Any]) -> str:
+    hosted = entry["model"].startswith("gemini")
+    provider = "Google Gemini API" if hosted else "Ollama (local)"
+    total = entry["input_tokens"] + entry["output_tokens"]
+    cost = "$0.00 (free tier)" if hosted else "$0.00 (own GPU)"
     return (
-        f"| {provider} | {model} | {role} | {usage['calls']} | {usage['input_tokens']} | "
-        f"{usage['output_tokens']} | {total} | $0.00 |"
+        f"| {provider} | {entry['model']} | {entry['role']} | {entry['calls']} | "
+        f"{entry['input_tokens']} | {entry['output_tokens']} | {total} | {cost} |"
     )
 
 
@@ -61,14 +65,15 @@ def write_usage(folder: Path, judge: Usage, judge_model: str, requests: int) -> 
     if not stats.exists():
         raise FileNotFoundError(f"{stats} is missing: run the full agent first")
     run = json.loads(stats.read_text(encoding="utf-8"))
-    parts = [("agent", run["model"], run)]
+    entries = list(run["models"])
     if judge.calls:
-        parts.append(("evaluator judge", judge_model, asdict(judge)))
-    calls = sum(p[2]["calls"] for p in parts)
-    tokens_in = sum(p[2]["input_tokens"] for p in parts)
-    tokens_out = sum(p[2]["output_tokens"] for p in parts)
+        entries.append({"role": "evaluator judge", "model": judge_model, **asdict(judge)})
+    calls = sum(e["calls"] for e in entries)
+    tokens_in = sum(e["input_tokens"] for e in entries)
+    tokens_out = sum(e["output_tokens"] for e in entries)
     total = tokens_in + tokens_out
-    agent_total = run["input_tokens"] + run["output_tokens"]
+    agent_total = sum(e["input_tokens"] + e["output_tokens"] for e in run["models"])
+    seconds = sum(e["seconds"] for e in run["models"])
     lines = [
         "# Token usage and cost",
         "",
@@ -76,20 +81,22 @@ def write_usage(folder: Path, judge: Usage, judge_model: str, requests: int) -> 
         "",
         "| provider | model | role | calls | input tokens | output tokens | total | cost |",
         "|---|---|---|---|---|---|---|---|",
-        *[_row("Ollama (local)", model, role, usage) for role, model, usage in parts],
+        *[_row(entry) for entry in entries],
         f"| all | - | total | {calls} | {tokens_in} | {tokens_out} | {total} | $0.00 |",
         "",
         "| measure | value |",
         "|---|---|",
-        f"| Agent tokens per request | {agent_total / run['requests']:.0f} |",
+        f"| Agent run tokens per request | {agent_total / run['requests']:.0f} |",
         f"| All tokens per request | {total / requests:.0f} |",
-        f"| Agent model time | {run['seconds'] / 60:.0f} minutes |",
-        "| Estimated total API cost | $0.00 |",
-        "| Estimated API cost per request | $0.00 |",
+        f"| Agent run model time | {seconds / 60:.0f} minutes |",
+        "| Money paid | $0.00 |",
+        "| Money paid per request | $0.00 |",
         "",
-        "Models ran on the participant's own GPU, so no API fee applies. Electricity and",
-        "hardware are not priced. Token counts are those reported by Ollama. An identical",
-        "prompt repeated within the run is answered from the run's own cache; it is counted",
-        "here as a call with the original token counts.",
+        "Local models ran on the participant's own GPU; electricity and hardware are not",
+        "priced. Hosted calls used the free tier. Token counts are those reported by each",
+        "provider. An identical prompt repeated within the run is answered from the run's own",
+        "cache; it is counted here as a call with the original token counts.",
     ]
+    if run.get("note"):
+        lines += ["", run["note"]]
     (folder / "usage_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

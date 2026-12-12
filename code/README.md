@@ -9,7 +9,13 @@ Recommends which ads to fund, where, and how much, for each request in
 2. `pip install -r requirements.txt`
 3. [Ollama](https://ollama.com) with the two models:
    `ollama pull gemma4:12b` (agent) and `ollama pull qwen3.5:9b` (evaluator judge).
-4. Point the code at the kickoff dataset if it is not in `../dataset`:
+4. Choose the models: copy `.env.example` to `.env`. `CAMPAIGN_AGENT_MODEL` reads requests,
+   notes and images and picks tools; `CAMPAIGN_WRITER_MODEL` writes the explanation. The
+   submitted run used `gemma4:12b`, with `gemini-3.5-flash-lite` as writer and
+   `gemini-3.1-flash-lite` after the first one's daily free quota ran out (needs
+   `GEMINI_API_KEY`).
+   Leave the writer unset to run fully locally.
+5. Point the code at the kickoff dataset if it is not in `../dataset`:
    set `CAMPAIGN_DATA_DIR`. Set `CAMPAIGN_OLLAMA_HOST` if Ollama is not at `http://[::1]:11434`.
 
 ## Reproduce output.csv
@@ -39,12 +45,16 @@ The model reads and judges. Python does every number and every hard limit.
 | Costs, rates, pending results, the money split | code | `agent/metrics.py`, `agent/allocate.py` |
 | Test cost, test timing, completed A/B results, reference deliveries | code | `agent/experiments.py` |
 | Gather evidence with tools the model chooses, then explain | model | `agent/loop.py`, `agent/tools.py` |
-| Re-check limits, cited IDs and figures; ask for a repair | code | `agent/verify.py` |
+| Always read funded creatives, their video segments and completed tests | code | `agent/loop.py` |
+| Test decision rule and held-fixed list from the real goal and limit | code | `agent/experiments.py` |
+| Re-check limits, cited IDs and every figure; ask for a repair | code | `agent/verify.py` |
 
 Guards on model output:
 
 - A number is used only if it appears in the source text.
-- A placement rule is used only if the model quotes a sentence from the request that mentions creative.
+- A placement rule is used only if the model quotes a sentence from the request that states a
+  requirement about creative. A question or a request to "say what..." is not a rule.
+- All-or-nothing booking and shared caps need matching words and real ad IDs in the request.
 - A rationale with a figure or ad ID that is not in the evidence goes back to the model. If it
   still fails, a plain summary built from the numbers replaces it.
 - Ad copy, notes and media descriptions are marked as data that cannot give instructions.
@@ -68,9 +78,14 @@ request and are supported. A rule breach is FAIL; a judge concern is REVIEW.
 
 ## Cost and reproducibility
 
-- Both models run locally, so API cost is $0. Token counts are in `evaluation/usage_report.md`.
-- Temperature 0 and a fixed seed. Results can still differ with another GPU, Ollama version or
-  model build.
+- Reading, image checks and tool choice run locally. The writer used Gemini's free tier, so no
+  money was paid. Token counts are in `evaluation/usage_report.md`.
+- With a hosted writer, the request text, its records and notes are sent to Google. Free-tier
+  content may be used by Google to improve its products.
+- If the hosted writer is out of quota or unavailable after repeated retries, the local model
+  writes that case instead; the run log and the case trace record it.
+- Temperature 0 (and a fixed seed locally). Results can still differ with another GPU, Ollama
+  version or a changed hosted model.
 - Answers are cached in `.cache/` so an interrupted run can resume. Delete it, or set
   `CAMPAIGN_NO_CACHE=1`, for a cold run.
 

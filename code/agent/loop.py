@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import asdict
 from typing import Any
 
 from agent.allocate import Allocation, Terms, allocate, current_limit, quote_booking
 from agent.creative import CreativeViewer
 from agent.db import Dataset, Request
-from agent.experiments import completed_tests, price_test, reference_findings, result_text
+from agent.experiments import (
+    completed_tests,
+    decision_rule,
+    held_fixed,
+    price_test,
+    reference_findings,
+    result_text,
+)
 from agent.interpret import NoteRules, QuestionRules, prompt, read_note, read_question
 from agent.llm import Message, ModelError, OllamaClient
 from agent.metrics import Candidate, candidates
@@ -36,13 +44,7 @@ _CREATIVE = {
     "reference": _TEXT,
     "source_id": _TEXT,
 }
-_TEST = {
-    "needed": {"type": "boolean"},
-    "arms": _TEXTS,
-    "varied": _TEXTS,
-    "held_fixed": _TEXTS,
-    "decision_rule": _TEXT,
-}
+_TEST = {"needed": {"type": "boolean"}, "arms": _TEXTS, "varied": _TEXTS}
 _COMPARISON = {"comparison_id": _TEXT, "varied": _TEXTS, "held_fixed": _TEXTS}
 ANSWER_SCHEMA = {
     "type": "object",
@@ -55,14 +57,25 @@ ANSWER_SCHEMA = {
     "required": ["rationale", "creative_recommendations", "comparison_notes", "proposed_test"],
 }
 
+_CREATIVE_ASK = re.compile(
+    r"\b(creative|refresh|edit|visible|render|artwork|shot|opening|caption|video)\b", re.I
+)
+
 NoteMap = dict[tuple[str, str], NoteRules]
 
 
 class CampaignAgent:
     """Produces one output row and one trace per request."""
 
-    def __init__(self, data: Dataset, llm: OllamaClient, settings: Settings) -> None:
+    def __init__(
+        self,
+        data: Dataset,
+        llm: OllamaClient,
+        settings: Settings,
+        writers: list[OllamaClient] | None = None,
+    ) -> None:
         self.data, self.llm, self.settings = data, llm, settings
+        self.writers = writers or []
         self.viewer = CreativeViewer(llm, data.data_dir)
 
     def run(self, request: Request) -> tuple[dict[str, str], dict[str, Any]]:
@@ -86,6 +99,7 @@ class CampaignAgent:
         creative = [
             {**item, "ad_variant_id": item.get("ad_variant_id") or None}
             for item in filtered_sources(answer.get("creative_recommendations", []), known)
+            if _asks_about_creative(request, rules)
         ]
         row = build_row(
             request,
@@ -175,7 +189,7 @@ class CampaignAgent:
         wanted: dict[str, list[Candidate]] = {}
         for option in options:
             note = notes.get((option.ad_id, option.scope_id))
-            requirement = rules.required_creative or (note.creative_requirement if note else "")
+            requirement = (note.creative_requirement if note else "") or rules.required_creative
             if requirement:
                 wanted.setdefault(requirement, []).append(option)
         excluded: set[tuple[str, str]] = set()
@@ -251,6 +265,11 @@ class CampaignAgent:
             f"Unallocated ${request.budget_usd - rollout:g}."
         )
         lines += [text for _, text in reference_findings(self.data, request)]
+        if _asks_about_creative(request, rules):
+            lines.append(
+                "The request asks about creative: give at least one creative_recommendations "
+                "entry that names a timestamp, image detail or line of copy, with its source_id."
+            )
         priced = price_test(request, rules, list(notes.values()), rollout)
         if priced:
             lines.append(f"Test pricing (calculated): {json.dumps(priced)}")
@@ -290,34 +309,85 @@ class CampaignAgent:
         plan: list[Allocation],
         trace: dict[str, Any],
     ) -> dict[str, Any]:
-        """Tool loop, then a structured answer that must pass the text checks."""
-        messages: list[Message] = [
-            {"role": "system", "content": prompt("analyst")},
-            {"role": "user", "content": facts},
-        ]
+        """Look at the evidence, let the model ask for more, then write and verify."""
         try:
+            seen = self._inspect_funded(toolbox, plan, trace)
+            messages: list[Message] = [
+                {"role": "system", "content": prompt("analyst")},
+                {"role": "user", "content": f"{facts}{seen}"},
+            ]
             self._gather(messages, toolbox, trace)
-            messages.append({"role": "user", "content": prompt("final_answer")})
-            known_ads = {o.ad_id for o in options} | set(toolbox.sources)
-            answer: dict[str, Any] = {}
-            for attempt in range(self.settings.max_retries):
-                answer = self.llm.structured(messages, ANSWER_SCHEMA, max_tokens=1400)
-                evidence = "\n".join(str(m.get("content", "")) for m in messages)
-                problems = text_problems(answer.get("rationale", ""), evidence, known_ads)
-                trace["steps"].append(
-                    {"tool": "verify_answer", "attempt": attempt + 1, "problems": problems}
-                )
-                if not problems:
-                    return answer
-                messages += [
-                    {"role": "assistant", "content": json.dumps(answer)},
-                    {"role": "user", "content": f"Fix these problems: {'; '.join(problems)}"},
-                ]
-            trace["degraded"].append("rationale failed verification; used calculated summary")
-            return {**answer, "rationale": self._summary(request, options, plan)}
+            known = {o.ad_id for o in options} | set(toolbox.sources)
+            answer = self._write_with_fallback(messages, known, trace)
         except ModelError as error:
             trace["degraded"].append(f"explanation unavailable: {error}")
             return {"rationale": self._summary(request, options, plan)}
+        if answer.pop("unverified", False):
+            trace["degraded"].append("rationale failed verification; used calculated summary")
+            answer["rationale"] = self._summary(request, options, plan)
+        return answer
+
+    def _inspect_funded(
+        self, toolbox: Toolbox, plan: list[Allocation], trace: dict[str, Any]
+    ) -> str:
+        """Code always reads the funded creatives, so no answer is written without them."""
+        calls: list[tuple[str, dict[str, Any]]] = [("get_ab_tests", {})]
+        for ad_id in sorted({a.ad_id for a in plan}):
+            calls.append(("inspect_creative", {"ad_id": ad_id}))
+            if str(self.data.ads[ad_id]["media_path"]).endswith(".mp4"):
+                calls.append(("get_video_segments", {"ad_id": ad_id}))
+        parts = []
+        for name, arguments in calls:
+            result = toolbox.run(name, arguments)
+            trace["steps"].append({"tool": name, "by": "code", "result": result[:600]})
+            parts.append(f"[{name} {arguments.get('ad_id', '')}] {result}")
+        return "\n\nAlready looked up:\n" + "\n".join(parts)
+
+    def _write_with_fallback(
+        self, messages: list[Message], known: set[str], trace: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Try each writer in order; the agent model writes if none is available."""
+        for writer in self.writers:
+            try:
+                return self._write(writer, messages, known, trace)
+            except ModelError as error:
+                trace["steps"].append(
+                    {"tool": "writer_unavailable", "model": writer.model, "error": str(error)[:200]}
+                )
+        return self._write(self.llm, messages, known, trace)
+
+    def _write(
+        self,
+        writer: OllamaClient,
+        messages: list[Message],
+        known: set[str],
+        trace: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Structured answer that must pass the text checks."""
+        if writer is self.llm:
+            history = [*messages, {"role": "user", "content": prompt("final_answer")}]
+        else:
+            history = _as_single_request(messages)
+        answer: dict[str, Any] = {}
+        for attempt in range(self.settings.max_retries):
+            answer = writer.structured(history, ANSWER_SCHEMA, max_tokens=1400)
+            evidence = "\n".join(str(m.get("content", "")) for m in history)
+            problems = text_problems(answer.get("rationale", ""), evidence, known)
+            trace["steps"].append(
+                {
+                    "tool": "verify_answer",
+                    "model": writer.model,
+                    "attempt": attempt + 1,
+                    "problems": problems,
+                }
+            )
+            if not problems:
+                return answer
+            history += [
+                {"role": "assistant", "content": json.dumps(answer)},
+                {"role": "user", "content": f"Fix these problems: {'; '.join(problems)}"},
+            ]
+        return {**answer, "unverified": True}
 
     def _gather(self, messages: list[Message], toolbox: Toolbox, trace: dict[str, Any]) -> None:
         seen: set[str] = set()
@@ -388,6 +458,8 @@ class CampaignAgent:
             )
         proposal = answer.get("proposed_test") or {}
         if rules.wants_test_proposal and proposal.get("arms") and proposal.get("varied"):
+            keys = {(a.ad_id, a.scope_id) for a in plan}
+            funded = [o for o in candidates(self.data, request) if (o.ad_id, o.scope_id) in keys]
             rollout = sum(a.amount_usd for a in plan)
             records.append(
                 {
@@ -395,8 +467,8 @@ class CampaignAgent:
                     "comparison_id": None,
                     "arms": proposal["arms"],
                     "varied": proposal["varied"],
-                    "held_fixed": proposal.get("held_fixed", []),
-                    "decision_rule": proposal.get("decision_rule", ""),
+                    "held_fixed": held_fixed(proposal["varied"]),
+                    "decision_rule": decision_rule(request, funded),
                     **price_test(request, rules, list(notes.values()), rollout),
                 }
             )
@@ -456,3 +528,18 @@ class CampaignAgent:
                     else f"{option.ad_id}: result pending until {check['settles_on']}"
                 )
         return refs
+
+
+def _as_single_request(messages: list[Message]) -> list[Message]:
+    """Restate the gathered evidence as one request, so any model can write from it."""
+    evidence = "\n\n".join(
+        f"[{m['tool_name']}] {m['content']}" for m in messages if m["role"] == "tool"
+    )
+    extra = f"\n\nMore evidence:\n{evidence}" if evidence else ""
+    body = f"{messages[1]['content']}{extra}\n\n{prompt('final_answer')}"
+    return [messages[0], {"role": "user", "content": body}]
+
+
+def _asks_about_creative(request: Request, rules: QuestionRules) -> bool:
+    asked = rules.wants_test_proposal or bool(rules.required_creative)
+    return asked or bool(_CREATIVE_ASK.search(request.question))

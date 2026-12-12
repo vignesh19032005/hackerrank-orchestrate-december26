@@ -24,8 +24,10 @@ from evaluation.checks import JSON_COLUMNS, row_problems
 
 EVAL_DIR = CODE_DIR / "evaluation"
 SKIP_DIRS = {".cache", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
-SKIP_FILES = {".cache.run.log", "evaluation_samples.md"}
-SECRET = re.compile(r"sk-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|ghp_[A-Za-z0-9]{30,}")
+SKIP_FILES = {".env", ".cache.run.log", "evaluation_samples.md"}
+SECRET = re.compile(
+    r"sk-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|ghp_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{30,}"
+)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.(?:com|in|org|net)\b")
 MAX_FUNCTION_LINES = 60
 

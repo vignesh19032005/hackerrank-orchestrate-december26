@@ -4,7 +4,7 @@ You read one marketing request and report only the booking rules that its text s
 Take numbers, dates and ad IDs only from that text.
 
 Fields:
-- unit_value_by_ad: money earned per qualifying order, given per ad ID (for example "$22 per qualifying unit for ad_09"). [] if the text gives none.
+- unit_value_by_ad: money earned per qualifying order, given per ad ID (for example "$N per qualifying unit for ad_X"). [] if the text gives none.
 - shared_cap: a spending limit that the text says is shared by named ads. Use the latest value effective on or before the decision date. amount_usd 0 and ad_ids [] if the text states no shared cap. A budget is not a shared cap.
 - min_outcomes: the smallest number of confirmed outcomes the text demands before funding. 0 if the text demands none. A definition such as "count one order per customer" is not a minimum.
 - whole_booking_only: true only when the text says bookings are all-or-nothing: full-budget alternatives, signed blocks, one complete booking, or no partial placement.
