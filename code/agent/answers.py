@@ -15,9 +15,11 @@ from agent.caveats import (
     unfair_sentence,
     with_extras,
 )
+from agent.completed import completed_sentence
 from agent.db import Dataset, Request
 from agent.leftover import blocker
 from agent.metrics import Candidate
+from agent.peers import target_sentence
 
 _TOLERANCE = re.compile(
     r"\b(largest number|tolerate|how many more|maximum number|would still (meet|pass)|"
@@ -212,13 +214,16 @@ def finish(
     parts += asked_figures(data, request, options, plan, terms)
     parts.append(shortfall_sentence(request, plan, comparisons or []))
     parts.append(unfair_sentence(comparisons or []))
+    parts.append(target_sentence(data, request))
     body = " ".join(p for p in parts if p)
     reason = rejected_sentence(request, options, plan, terms or Terms())
     body = with_extras(body, [reason], REASON_ROOM_CHARS)
     notes = [runner_up_sentence(request, options, plan, terms or Terms(), text)]
     if not _ONE_MORE.search(request.question):
         notes.insert(0, fragile_sentence(request, options, plan))
-    return plain(with_extras(body, notes, NOTE_ROOM_CHARS), regions)
+    tested = completed_sentence(data, request, plan, comparisons or [])
+    body = with_extras(body, notes, NOTE_ROOM_CHARS)
+    return plain(f"{body} {tested}".strip(), regions)
 
 
 def computed_shares(data: Dataset, request: Request, options: list[Candidate]) -> list[str]:

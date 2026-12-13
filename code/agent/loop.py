@@ -9,6 +9,7 @@ from typing import Any
 
 from agent.allocate import Allocation, Terms, allocate, current_limit, quote_booking
 from agent.answers import computed_shares, finish
+from agent.attribution import hedge_creative
 from agent.creative import CreativeViewer
 from agent.db import Dataset, Request
 from agent.experiments import completed_tests, price_test, reference_findings
@@ -18,6 +19,7 @@ from agent.leftover import may_mention_waiting, waiting_items, why_left
 from agent.llm import ModelError, OllamaClient
 from agent.metrics import Candidate, candidates
 from agent.output import allocation_record, build_row, metric_record
+from agent.quotes import check_quotes
 from agent.records import NoteMap, asks_about_creative, comparisons, evidence, supporting
 from agent.tools import Toolbox
 from agent.verify import filtered_sources, plan_problems
@@ -74,12 +76,13 @@ class CampaignAgent:
             )
             if asks_about_creative(request, rules)
         ]
+        creative = check_quotes(self.data, self.viewer, creative, trace)
         cited = supporting(read, creative, bool(rules.required_creative or creative))
         row = build_row(
             request,
             plan,
             [metric_record(request, terms, o) for o in options],
-            creative,
+            hedge_creative(self.data, creative, tests),
             comparisons(self.data, request, rules, plan, notes, tests, answer),
             cited,
             finished(answer["rationale"], answer),
@@ -159,12 +162,13 @@ class CampaignAgent:
             min_outcomes=rules.min_outcomes,
             whole_booking_only=whole,
         )
-        terms.excluded = self._creative_exclusions(rules, options, notes, terms, trace)
+        terms.excluded = self._creative_exclusions(request, rules, options, notes, terms, trace)
         self._apply_audit(request, rules, options, terms, trace)
         return terms
 
     def _creative_exclusions(
         self,
+        request: Request,
         rules: QuestionRules,
         options: list[Candidate],
         notes: NoteMap,
@@ -180,14 +184,24 @@ class CampaignAgent:
                 wanted.setdefault(requirement, []).append(option)
         excluded: set[tuple[str, str]] = set()
         for requirement, group in wanted.items():
+            first = notes.get((group[0].ad_id, group[0].scope_id))
+            source = first.text if first and first.creative_requirement else ""
             ads = [self.data.ads[a] for a in sorted({o.ad_id for o in group})]
+            scopes = {o.scope_id for o in group}
+            spans = {a["ad_id"]: self.data.played(a["ad_id"], scopes, request.as_of) for a in ads}
+            played = {ad_id: span for ad_id, span in spans.items() if span}
             try:
-                verdicts = self.viewer.matches(requirement, ads)
+                verdicts = self.viewer.matches(requirement, ads, played, source)
             except ModelError as error:
                 trace["degraded"].append(f"creative rule not checked: {error}")
                 verdicts = {}
             trace["steps"].append(
-                {"tool": "match_creative", "requirement": requirement, "result": verdicts}
+                {
+                    "tool": "match_creative",
+                    "requirement": requirement,
+                    "played_seconds": played,
+                    "result": verdicts,
+                }
             )
             failed = [o for o in group if not verdicts.get(o.ad_id, {}).get("satisfies")]
             excluded |= {(o.ad_id, o.scope_id) for o in failed}

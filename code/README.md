@@ -40,13 +40,17 @@ The model reads and judges. Python does every number and every hard limit.
 |---|---|---|
 | Read the request: contribution terms, shared cap, minimum, placement rule | model, checked by code | `agent/interpret.py` |
 | Read the note on each spending limit | model, checked by code | `agent/interpret.py` |
-| Check placement rules against the real image or video frames | model | `agent/creative.py` |
+| State both test arms, what differed and the served seconds when the request asks | code | `agent/completed.py` |
+| Check placement rules against the real image or video: only the seconds that ran, small print read from an enlarged copy, and the booking note that states the rule | code picks the footage, model judges | `agent/creative.py`, `agent/db.py` |
 | Costs, rates, pending results, the money split | code | `agent/metrics.py`, `agent/allocate.py` |
 | Test cost, test timing, completed A/B results, reference deliveries | code | `agent/experiments.py` |
 | The steps of one case, in order | code | `agent/loop.py` |
 | Gather evidence with tools the model chooses, then explain | model | `agent/explain.py`, `agent/tools.py` |
 | Always read funded creatives, their video segments and completed tests | code | `agent/explain.py` |
 | Comparison and citation columns | code | `agent/records.py` |
+| No single-element credit when the catalog shows two things changed | code | `agent/attribution.py` |
+| Named peer delivery: cited, and its engagement rate given as a benchmark | code | `agent/peers.py` |
+| Quoted wording must be in the ad copy or in an enlarged second read of the media | model, checked by code | `agent/quotes.py` |
 | Optional second-model review, off by default and not used for the submitted run | model, checked by code | `agent/review.py` |
 | Test decision rule and held-fixed list from the real goal and limit | code | `agent/experiments.py` |
 | Why money is left over, and whether anything is still unsettled | code | `agent/leftover.py` |
@@ -81,8 +85,15 @@ a next edit. Peer ads are used for ideas, never as proof.
 
 `evaluation/main.py` gives one verdict per case. Rule checks (eligibility, caps, budget,
 secondary limit, visibility of cited records, comparison shape) read the database directly and do
-not call the allocator. A different model, `qwen3.5:9b`, then judges whether the words answer the
-request and are supported. A rule breach is FAIL; a judge concern is REVIEW.
+not call the allocator. They also recount the reported metrics and check, clause by clause, that a
+figure written next to an ad belongs to that ad (`evaluation/claims.py`; it is cautious and
+judges only clauses that name one ad). A different model then judges whether the words answer
+the request and are supported. A rule breach is FAIL; a judge concern is REVIEW.
+
+The judge is `qwen3.5:9b` unless `CAMPAIGN_JUDGE_MODEL` says otherwise. The submitted
+`evaluation.md` was judged by `nim:nvidia/nemotron-3.5-super-vl-120b-a12b` on NVIDIA's free
+tier. The two judges disagree widely (139 against 351 PASS on an earlier version of the same
+rows), so neither count is an accuracy figure.
 
 `evaluation/compare.py` scores against the worked sample plans.
 
@@ -101,8 +112,8 @@ than twice the extra creative picks and swapped two markets in one explanation.
 
 ## Cost and reproducibility
 
-- The submitted run used local models only, so no money was paid. Token counts are in
-  `evaluation/usage_report.md`.
+- The submitted `output.csv` was produced with local models only. The evaluator judge used a
+  hosted free tier. No money was paid. Token counts are in `evaluation/usage_report.md`.
 - A hosted writer or reviewer is optional. With one, the request text, its records and notes are
   sent to that provider, and free-tier content may be used to improve its products.
 - If a hosted writer is out of quota or unavailable after repeated retries, the local model

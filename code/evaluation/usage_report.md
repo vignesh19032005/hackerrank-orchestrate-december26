@@ -4,15 +4,15 @@ Final full-dataset run over 500 requests.
 
 | provider | model | role | calls | input tokens | output tokens | total | cost |
 |---|---|---|---|---|---|---|---|
-| Ollama (local) | gemma4:12b | agent | 2167 | 2489353 | 486340 | 2975693 | $0.00 (own GPU) |
-| Ollama (local) | qwen3.5:9b | evaluator judge | 508 | 691401 | 32918 | 724319 | $0.00 (own GPU) |
-| all | - | total | 2675 | 3180754 | 519258 | 3700012 | $0.00 |
+| Ollama (local) | gemma4:12b | agent | 2241 | 2568756 | 502255 | 3071011 | $0.00 (own GPU) |
+| NVIDIA API | nim:nvidia/nemotron-3.5-super-vl-120b-a12b | evaluator judge | 500 | 698713 | 16055 | 714768 | $0.00 (free tier) |
+| all | - | total | 2741 | 3267469 | 518310 | 3785779 | $0.00 |
 
 | measure | value |
 |---|---|
-| Agent run tokens per request | 5951 |
-| All tokens per request | 7400 |
-| Agent run model time | 111 minutes |
+| Agent run tokens per request | 6142 |
+| All tokens per request | 7572 |
+| Agent run model time | 115 minutes |
 | Money paid | $0.00 |
 | Money paid per request | $0.00 |
 

@@ -12,6 +12,7 @@ from typing import Any
 
 from agent.db import Dataset, Request
 from agent.metrics import Candidate, candidates
+from evaluation.claims import claim_problems
 
 Row = dict[str, str]
 
@@ -60,6 +61,17 @@ def known_sources(data: Dataset, request: Request) -> set[str]:
             segments = data.segments(delivery_id, request.as_of)
             found |= {r["segment_report_id"] for r in segments}
             found |= {r["comparison_id"] for r in data.tests(delivery_id, request.as_of)}
+    return found | named_peer_deliveries(data, request)
+
+
+def named_peer_deliveries(data: Dataset, request: Request) -> set[str]:
+    """Peer deliveries of this campaign that the request itself names, visible at the cutoff."""
+    found = set()
+    for delivery_id in re.findall(r"\bdelivery_\d+\b", request.question):
+        row = data.delivery(delivery_id, request.as_of)
+        ad = data.ads[row["ad_id"]] if row else None
+        if ad and ad["ad_source"] == "peer" and ad["campaign_id"] == request.campaign_id:
+            found.add(delivery_id)
     return found
 
 
@@ -186,15 +198,21 @@ def health_problems(data: Dataset, request: Request, row: Row, comparisons: list
 def row_problems(data: Dataset, request: Request, row: Row) -> dict[str, list[str]]:
     """Problems grouped under the three review questions of the task."""
     parsed, shape = parse_row(row)
+    cited = {r.get("source_id") for r in parsed["evidence_refs_json"]}
     if shape:
         return {"evidence": [], "reasoning": shape, "decision": []}
     allocations = parsed["allocations_json"]
     ads = {a["ad_id"] for a in data.ads.values() if a["campaign_id"] == request.campaign_id}
     return {
-        "evidence": evidence_problems(data, request, parsed["evidence_refs_json"], allocations),
+        "evidence": evidence_problems(data, request, parsed["evidence_refs_json"], allocations)
+        + [
+            f"the named reference {d} is not cited"
+            for d in sorted(named_peer_deliveries(data, request) - cited)
+        ],
         "reasoning": comparison_problems(parsed["comparisons_json"])
         + rationale_problems(row, ads)
         + wording_problems(request, row["rationale"])
-        + health_problems(data, request, row, parsed["comparisons_json"]),
+        + health_problems(data, request, row, parsed["comparisons_json"])
+        + claim_problems(data, request, parsed, row["rationale"]),
         "decision": decision_problems(data, request, row, allocations),
     }

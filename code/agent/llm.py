@@ -45,14 +45,21 @@ class Usage:
 
 
 MAX_IMAGE_SIDE = 1024
+TEXT_IMAGE_SIDE = 1800
 
 
-def image_payload(path: Path) -> str:
+def image_payload(path: Path, enlarge: bool = False) -> str:
     """Re-encode as PNG: the server rejects some valid JPEG files."""
     buffer = io.BytesIO()
     with Image.open(path) as source:
         picture = source.convert("RGB")
-        picture.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+        if enlarge:
+            # Small print is misread at delivered size, so it is enlarged before reading.
+            scale = min(3.0, TEXT_IMAGE_SIDE / max(picture.size))
+            size = (round(picture.width * scale), round(picture.height * scale))
+            picture = picture.resize(size, Image.Resampling.LANCZOS)
+        else:
+            picture.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
         picture.save(buffer, "PNG")
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 

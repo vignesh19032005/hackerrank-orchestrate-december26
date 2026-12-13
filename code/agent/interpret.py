@@ -182,6 +182,7 @@ class NoteRules:
     contribution_usd: float | None = None
     full_block: bool = False
     creative_requirement: str = ""
+    text: str = ""  # the note as written
     test_terms: dict[str, Any] = field(default_factory=dict)
 
 
@@ -198,6 +199,7 @@ def read_note(llm: OllamaClient, note: str) -> NoteRules:
     rules = NoteRules(
         full_block=bool(raw.get("full_block")),
         creative_requirement=str(raw.get("creative_requirement", "")).strip(),
+        text=note,
     )
     value = float(raw.get("contribution_usd") or 0)
     if value and stated(value, note):

@@ -44,9 +44,23 @@ def _trace_lines(case_id: str) -> list[str]:
     return lines
 
 
+def _playback_lines(data: Dataset, request: Request) -> list[str]:
+    """Which seconds of each video ran, straight from the playback records."""
+    lines = []
+    for option in candidates(data, request):
+        span = data.played(option.ad_id, {option.scope_id}, request.as_of)
+        if span:
+            lines.append(
+                f"Playback records: {option.ad_id} in {option.scope_id} was served from "
+                f"{span[0]:g}s to {span[1]:g}s of its video."
+            )
+    return lines
+
+
 def judge_facts(data: Dataset, request: Request, row: dict[str, str]) -> str:
     refs = json.loads(row["evidence_refs_json"])
-    lines = _limit_lines(data, request) + _trace_lines(request.case_id)
+    lines = _limit_lines(data, request) + _playback_lines(data, request)
+    lines += _trace_lines(request.case_id)
     plan = [
         Allocation(a["ad_variant_id"], a["scope"]["scope_id"], a["allocation_usd"])
         for a in json.loads(row["allocations_json"])

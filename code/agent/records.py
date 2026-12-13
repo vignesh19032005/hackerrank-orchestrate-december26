@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from agent.allocate import Allocation, current_limit
+from agent.attribution import describe_comparison
 from agent.db import Dataset, Request
 from agent.experiments import (
     decision_rule,
@@ -16,6 +17,7 @@ from agent.experiments import (
 )
 from agent.interpret import NoteRules, QuestionRules
 from agent.metrics import Candidate, candidates
+from agent.peers import peer_evidence
 from agent.tools import Toolbox
 
 _CREATIVE_ASK = re.compile(
@@ -50,6 +52,7 @@ def comparisons(
                 "finding": result_text(request, test),
             }
         )
+        describe_comparison(data, test, records[-1])
     proposal = answer.get("proposed_test") or {}
     if rules.wants_test_proposal and proposal.get("arms") and proposal.get("varied"):
         keys = {(a.ad_id, a.scope_id) for a in plan}
@@ -101,6 +104,7 @@ def evidence(
         refs[test["comparison_id"]] = result_text(request, test)[:300]
     refs.update(toolbox.sources)
     refs.update(reference_findings(data, request))
+    refs.update(peer_evidence(data, request))
     return [{"source_id": k, "detail": v} for k, v in refs.items()]
 
 

@@ -123,6 +123,16 @@ class Dataset:
     def _tests(self) -> dict[str, list[Row]]:
         return self._grouped("ab_tests", "ab_tests", "delivery_id", "comparison_id, arm_id")
 
+    @cached_property
+    def _deliveries_by_id(self) -> dict[str, Row]:
+        rows = self._query("delivery_report", "SELECT * FROM delivery_report")
+        return {r["delivery_id"]: r for r in rows}
+
+    def delivery(self, delivery_id: str, as_of: str) -> Row | None:
+        """One delivery of any scope, if it had run by the decision date."""
+        row = self._deliveries_by_id.get(delivery_id)
+        return row if row and row["delivery_date"] <= as_of else None
+
     def brief(self, campaign_id: str) -> str:
         """Return the campaign brief whose header names this campaign."""
         for path in sorted((self.data_dir / "campaign_briefs").glob("*.md")):
@@ -169,6 +179,17 @@ class Dataset:
 
     def segments(self, delivery_id: str, as_of: str) -> list[Row]:
         return [r for r in self._segments.get(delivery_id, []) if r["reported_on"] <= as_of]
+
+    def played(self, ad_id: str, scope_ids: set[str], as_of: str) -> tuple[float, float] | None:
+        """The part of a video, in seconds, that this ad's deliveries in these scopes played."""
+        spans = [
+            (s["segment_start_ms"] / 1000, s["segment_end_ms"] / 1000)
+            for scope in scope_ids
+            for row in self.deliveries(scope, as_of)
+            if row["ad_id"] == ad_id
+            for s in self.segments(row["delivery_id"], as_of)
+        ]
+        return (min(a for a, _ in spans), max(b for _, b in spans)) if spans else None
 
     def tests(self, delivery_id: str, as_of: str) -> list[Row]:
         return [r for r in self._tests.get(delivery_id, []) if r["reported_on"] <= as_of]
