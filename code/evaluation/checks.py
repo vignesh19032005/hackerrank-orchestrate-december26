@@ -158,6 +158,31 @@ def rationale_problems(row: Row, campaign_ads: set[str]) -> list[str]:
     return [f"rationale names unknown ads: {', '.join(unknown)}"] if unknown else []
 
 
+def broken_tests(data: Dataset, request: Request) -> set[str]:
+    """Comparisons where one group mixes bookable and unbookable markets."""
+    seen: dict[tuple[str, str], set[bool]] = {}
+    for scope in data.scopes(request.case_id):
+        for delivery in data.deliveries(scope["scope_id"], request.as_of):
+            for test in data.tests(delivery["delivery_id"], request.as_of):
+                key = (test["comparison_id"], test["arm_id"])
+                seen.setdefault(key, set()).add(bool(scope["eligible"]))
+    return {comparison_id for (comparison_id, _), kinds in seen.items() if len(kinds) == 2}
+
+
+def health_problems(data: Dataset, request: Request, row: Row, comparisons: list[Any]) -> list[str]:
+    """A broken test must be called out in its finding and in the explanation."""
+    broken = broken_tests(data, request)
+    found = [c for c in comparisons if c.get("comparison_id") in broken]
+    problems = [
+        f"{c['comparison_id']} is broken and its finding does not say so"
+        for c in found
+        if "not a fair comparison" not in str(c.get("finding", "")).lower()
+    ]
+    if found and "not a fair comparison" not in row["rationale"].lower():
+        problems.append("a broken test is not mentioned in the rationale")
+    return problems
+
+
 def row_problems(data: Dataset, request: Request, row: Row) -> dict[str, list[str]]:
     """Problems grouped under the three review questions of the task."""
     parsed, shape = parse_row(row)
@@ -169,6 +194,7 @@ def row_problems(data: Dataset, request: Request, row: Row) -> dict[str, list[st
         "evidence": evidence_problems(data, request, parsed["evidence_refs_json"], allocations),
         "reasoning": comparison_problems(parsed["comparisons_json"])
         + rationale_problems(row, ads)
-        + wording_problems(request, row["rationale"]),
+        + wording_problems(request, row["rationale"])
+        + health_problems(data, request, row, parsed["comparisons_json"]),
         "decision": decision_problems(data, request, row, allocations),
     }

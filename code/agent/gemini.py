@@ -1,7 +1,7 @@
-"""Optional hosted model through Gemini's OpenAI-compatible endpoint.
+"""Optional hosted models through OpenAI-compatible endpoints.
 
-Same interface as the local client, so the agent code does not change.
-Used only when the model name starts with "gemini".
+Same interface as the local client, so the agent code does not change. Used only when
+the model name starts with "gemini", "nim:" (NVIDIA) or "zai:" (Z.ai).
 """
 
 from __future__ import annotations
@@ -20,7 +20,16 @@ from config import Settings
 
 log = logging.getLogger(__name__)
 
-URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+# name prefix -> (endpoint, environment variable holding the key)
+PROVIDERS = {
+    "gemini": (
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "GEMINI_API_KEY",
+    ),
+    "nim:": ("https://integrate.api.nvidia.com/v1/chat/completions", "NVIDIA_API_KEY"),
+    "zai:": ("https://api.z.ai/api/paas/v4/chat/completions", "ZAI_API_KEY"),
+}
+_WRAPPING = re.compile(r"<think>.*?</think>|^\s*```(?:json)?|```\s*$", re.S)
 THINKING_ALLOWANCE = 3000
 MAX_ATTEMPTS = 12
 MAX_WAIT_S = 90
@@ -30,7 +39,7 @@ GIVE_UP_AFTER = 3  # calls in a row that used every attempt
 
 def make_client(settings: Settings, model: str | None = None) -> OllamaClient:
     name = model or settings.agent_model
-    client = GeminiClient if name.startswith("gemini") else OllamaClient
+    client = HostedClient if name.startswith(tuple(PROVIDERS)) else OllamaClient
     return client(settings, name)
 
 
@@ -78,7 +87,7 @@ def _call_from_openai(call: dict[str, Any]) -> dict[str, Any]:
     return {**call, "function": {**function, "arguments": arguments}}
 
 
-class GeminiClient(OllamaClient):
+class HostedClient(OllamaClient):
     """Hosted model with the same caching and token accounting as the local one."""
 
     exhausted = ""
@@ -86,12 +95,16 @@ class GeminiClient(OllamaClient):
 
     def _send(self, payload: dict[str, Any]) -> Reply:
         body: dict[str, Any] = {
-            "model": payload["model"],
+            "model": payload["model"].split(":", 1)[-1],
             "messages": _to_openai(payload["messages"]),
             "temperature": self.settings.temperature,
             "max_tokens": payload["options"]["num_predict"] + THINKING_ALLOWANCE,
-            "reasoning_effort": os.environ.get("CAMPAIGN_REASONING_EFFORT", "low"),
         }
+        if payload["model"].startswith("gemini"):
+            body["reasoning_effort"] = os.environ.get("CAMPAIGN_REASONING_EFFORT", "low")
+        elif payload["model"].startswith("nim:nvidia/"):
+            # Otherwise the whole allowance can go on hidden thinking and the reply is empty.
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         if "format" in payload:
             schema = {"name": "answer", "schema": payload["format"]}
             body["response_format"] = {"type": "json_schema", "json_schema": schema}
@@ -103,7 +116,7 @@ class GeminiClient(OllamaClient):
         usage = data.get("usage", {})
         prompt_tokens = usage.get("prompt_tokens", 0)
         return Reply(
-            content=message.get("content") or "",
+            content=_WRAPPING.sub("", message.get("content") or "").strip(),
             tool_calls=[_call_from_openai(c) for c in message.get("tool_calls") or []],
             input_tokens=prompt_tokens,
             output_tokens=usage.get("total_tokens", 0) - prompt_tokens,
@@ -113,11 +126,12 @@ class GeminiClient(OllamaClient):
     def _post(self, body: bytes) -> dict[str, Any]:
         if self.exhausted:
             raise ModelError(self.exhausted)
-        key = os.environ.get("GEMINI_API_KEY")
+        url, key_name = next(v for k, v in PROVIDERS.items() if self.model.startswith(k))
+        key = os.environ.get(key_name)
         if not key:
-            raise ModelError("GEMINI_API_KEY is not set")
+            raise ModelError(f"{key_name} is not set")
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
-        request = urllib.request.Request(URL, data=body, headers=headers)
+        request = urllib.request.Request(url, data=body, headers=headers)
         problem = ""
         for attempt in range(1, MAX_ATTEMPTS + 1):
             detail = ""

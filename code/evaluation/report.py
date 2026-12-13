@@ -55,8 +55,10 @@ def save_run_stats(folder: Path, roles: list[tuple[str, Any]], requests: int) ->
 
 
 def _row(entry: dict[str, Any]) -> str:
-    hosted = entry["model"].startswith("gemini")
-    provider = "Google Gemini API" if hosted else "Ollama (local)"
+    names = {"gemini": "Google Gemini API", "nim:": "NVIDIA API", "zai:": "Z.ai API"}
+    model = entry["model"]
+    provider = next((v for k, v in names.items() if model.startswith(k)), "Ollama (local)")
+    hosted = provider != "Ollama (local)"
     total = entry["input_tokens"] + entry["output_tokens"]
     cost = "$0.00 (free tier)" if hosted else "$0.00 (own GPU)"
     return (

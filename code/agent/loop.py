@@ -127,14 +127,16 @@ class CampaignAgent:
         plan = allocate(self.data, request, terms, options)
         toolbox = Toolbox(self.data, self.viewer, request, options)
         tests = completed_tests(self.data, request)
+        comparisons = self._comparisons(request, QuestionRules(), plan, {}, tests, {})
+        summary = self._summary(request, options, plan, terms)
         row = build_row(
             request,
             plan,
             [metric_record(request, terms, o) for o in options],
             [],
-            self._comparisons(request, QuestionRules(), plan, {}, tests, {}),
+            comparisons,
             self._evidence(request, options, plan, tests, toolbox),
-            finish(self._summary(request, options, plan, terms), self.data, request, options, plan),
+            finish(summary, self.data, request, options, plan, terms, comparisons),
         )
         trace = {"case_id": request.case_id, "steps": [], "degraded": [f"agent failed: {error}"]}
         return row, trace
@@ -191,7 +193,7 @@ class CampaignAgent:
             min_outcomes=rules.min_outcomes,
             whole_booking_only=whole,
         )
-        terms.excluded = self._creative_exclusions(rules, options, notes, trace)
+        terms.excluded = self._creative_exclusions(rules, options, notes, terms, trace)
         self._apply_audit(request, rules, options, terms, trace)
         return terms
 
@@ -200,6 +202,7 @@ class CampaignAgent:
         rules: QuestionRules,
         options: list[Candidate],
         notes: NoteMap,
+        terms: Terms,
         trace: dict[str, Any],
     ) -> set[tuple[str, str]]:
         """Remove options whose delivered creative does not meet the placement rule."""
@@ -220,11 +223,11 @@ class CampaignAgent:
             trace["steps"].append(
                 {"tool": "match_creative", "requirement": requirement, "result": verdicts}
             )
-            excluded |= {
-                (o.ad_id, o.scope_id)
-                for o in group
-                if not verdicts.get(o.ad_id, {}).get("satisfies")
-            }
+            failed = [o for o in group if not verdicts.get(o.ad_id, {}).get("satisfies")]
+            excluded |= {(o.ad_id, o.scope_id) for o in failed}
+            terms.exclusion_reasons.update(
+                {o.ad_id: str(verdicts.get(o.ad_id, {}).get("reason", "")) for o in failed}
+            )
         return excluded
 
     def _apply_audit(
@@ -287,6 +290,12 @@ class CampaignAgent:
         waiting = waiting_items(request, options)
         lines.append(f"Results not settled yet: {'; '.join(waiting) or 'none'}.")
         lines += computed_shares(self.data, request, options)
+        lines += [
+            f"Test health: {t['comparison_id']} is not a fair comparison ({t['not_fair']}) "
+            "Do not credit the changed element or call either arm the winner."
+            for t in completed_tests(self.data, request)
+            if t.get("not_fair")
+        ]
         if _asks_about_creative(request, rules):
             lines.append(
                 "The request asks about creative: give at least one creative_recommendations "

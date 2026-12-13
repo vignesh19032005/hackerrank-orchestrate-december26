@@ -4,18 +4,10 @@
   {
    "role": "agent",
    "model": "gemma4:12b",
-   "calls": 2166,
-   "input_tokens": 2465332,
-   "output_tokens": 492946,
-   "seconds": 6766.849999999987
-  },
-  {
-   "role": "writer",
-   "model": "gemini-3.1-flash-lite",
-   "calls": 1,
-   "input_tokens": 1455,
-   "output_tokens": 315,
-   "seconds": 1.84
+   "calls": 2167,
+   "input_tokens": 2489353,
+   "output_tokens": 486340,
+   "seconds": 6680.809999999985
   }
  ]
 }

@@ -17,6 +17,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent.db import Dataset, Request, load_requests
+from agent.gemini import make_client
 from agent.interpret import prompt
 from agent.llm import ModelError, OllamaClient, Usage
 from config import SETTINGS
@@ -117,7 +118,7 @@ def main() -> None:
     requests = load_requests(SETTINGS.data_dir / name)
     with args.output.open(encoding="utf-8", newline="") as handle:
         rows = {r["case_id"]: r for r in csv.DictReader(handle)}
-    llm = None if args.no_judge else OllamaClient(SETTINGS, model=JUDGE_MODEL)
+    llm = None if args.no_judge else make_client(SETTINGS, JUDGE_MODEL)
     results = evaluate(Dataset(SETTINGS.data_dir), requests, rows, llm)
     target = EVAL_DIR / ("evaluation_samples.md" if args.samples else "evaluation.md")
     write_evaluation(target, results, JUDGE_MODEL if llm else None)

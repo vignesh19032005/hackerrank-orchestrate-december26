@@ -6,6 +6,15 @@ import math
 import re
 
 from agent.allocate import Allocation, Terms
+from agent.caveats import (
+    NOTE_ROOM_CHARS,
+    REASON_ROOM_CHARS,
+    fragile_sentence,
+    rejected_sentence,
+    runner_up_sentence,
+    unfair_sentence,
+    with_extras,
+)
 from agent.db import Dataset, Request
 from agent.leftover import blocker
 from agent.metrics import Candidate
@@ -202,7 +211,14 @@ def finish(
         parts.append(limit_sentence(request, options, plan))
     parts += asked_figures(data, request, options, plan, terms)
     parts.append(shortfall_sentence(request, plan, comparisons or []))
-    return plain(" ".join(p for p in parts if p), regions)
+    parts.append(unfair_sentence(comparisons or []))
+    body = " ".join(p for p in parts if p)
+    reason = rejected_sentence(request, options, plan, terms or Terms())
+    body = with_extras(body, [reason], REASON_ROOM_CHARS)
+    notes = [runner_up_sentence(request, options, plan, terms or Terms(), text)]
+    if not _ONE_MORE.search(request.question):
+        notes.insert(0, fragile_sentence(request, options, plan))
+    return plain(with_extras(body, notes, NOTE_ROOM_CHARS), regions)
 
 
 def computed_shares(data: Dataset, request: Request, options: list[Candidate]) -> list[str]:

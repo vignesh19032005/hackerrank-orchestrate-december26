@@ -35,7 +35,9 @@ def _trace_lines(case_id: str) -> list[str]:
     lines = []
     for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
         if step["tool"] == "match_creative":
-            verdicts = {k: v["satisfies"] for k, v in step["result"].items()}
+            verdicts = {
+                k: f"{v['satisfies']} ({v.get('reason', '')})" for k, v in step["result"].items()
+            }
             lines.append(f"Placement rule '{step['requirement']}' met by ad: {verdicts}")
         elif step["tool"] == "inspect_creative":
             lines.append(f"Creative seen: {step['result']}")

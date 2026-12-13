@@ -15,6 +15,7 @@ class Terms:
 
     unit_value_by_ad: dict[str, float] = field(default_factory=dict)
     excluded: set[tuple[str, str]] = field(default_factory=set)
+    exclusion_reasons: dict[str, str] = field(default_factory=dict)
     whole_booking_only: bool = False
     shared_cap_usd: float | None = None
     shared_cap_ads: set[str] = field(default_factory=set)

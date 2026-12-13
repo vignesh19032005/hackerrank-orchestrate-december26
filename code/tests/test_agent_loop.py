@@ -186,3 +186,53 @@ def test_the_limit_is_stated_and_internal_names_are_replaced() -> None:
     assert "scope_1" not in row["rationale"]
     assert "max confirmed outcomes" in row["rationale"]
     assert "Limit check against the 8% maximum return rate: ad_1 4%." in row["rationale"]
+
+
+class RefilledTest(TwoAds):
+    """The second group of one test includes a batch from a market that cannot be booked."""
+
+    def scopes(self, case_id: str) -> list[Row]:
+        outside = {"scope_id": "scope_2", "region": "Elsewhere", "audience": "all"}
+        return [*super().scopes(case_id), {**outside, "eligible": 0, "max_spend_usd": 0.0}]
+
+    def deliveries(self, scope_id: str, as_of: str) -> list[Row]:
+        if scope_id == "scope_1":
+            return super().deliveries(scope_id, as_of)
+        refill = {"delivery_id": "delivery_3", "ad_id": "ad_2", "spend_usd": 20.0}
+        return [{**refill, "delivery_date": "2026-01-02"}]
+
+    def tests(self, delivery_id: str, as_of: str) -> list[Row]:
+        arm = "arm_01" if delivery_id == "delivery_1" else "arm_02"
+        return [
+            {
+                "comparison_id": "ab-test_1",
+                "arm_id": arm,
+                "changed_element": "opening line",
+                "held_fixed": "offer",
+                "assignment_method": "First delivery. The refill used another list.",
+            }
+        ]
+
+
+def test_a_refill_from_outside_the_market_is_reported_and_not_pooled() -> None:
+    model: Any = ScriptedModel(HONEST)
+    request = Request(
+        case_id="case_t",
+        campaign_id="k",
+        question="What did the test show?",
+        as_of="2026-01-10",
+        decision_deadline="2026-01-12",
+        budget_usd=100.0,
+        objective="cost_per_outcome",
+        success_event="order",
+        outcome_value_usd=None,
+        incentive_cost_usd=None,
+        secondary_metric="return_rate",
+        secondary_operator="<=",
+        secondary_limit_pct=8.0,
+    )
+    row, _ = CampaignAgent(RefilledTest(), model, SETTINGS).run(request)
+    finding = json.loads(row["comparisons_json"])[0]["finding"]
+    assert finding.startswith("Not a fair comparison: The refill used another list.")
+    assert "on $50)" in finding and "$20" in finding
+    assert "Test ab-test_1 is not a fair comparison." in row["rationale"]

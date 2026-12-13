@@ -7,6 +7,7 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
+from agent.caveats import UNFAIR, break_reason, several_changes
 from agent.db import Dataset, Request, Row
 from agent.interpret import NoteRules, QuestionRules
 from agent.metrics import Candidate, build_candidate
@@ -15,31 +16,49 @@ from agent.metrics import Candidate, build_candidate
 def completed_tests(data: Dataset, request: Request) -> list[dict[str, Any]]:
     """Comparisons with at least two arms delivered in an eligible scope of this case."""
     found: dict[str, dict[str, list[tuple[Row, Row]]]] = {}
-    notes: dict[str, Row] = {}
+    records: dict[str, list[Row]] = {}
     for scope in data.scopes(request.case_id):
         for delivery in data.deliveries(scope["scope_id"], request.as_of):
             for test in data.tests(delivery["delivery_id"], request.as_of):
                 arms = found.setdefault(test["comparison_id"], {})
                 arms.setdefault(test["arm_id"], []).append((scope, delivery))
-                notes[test["comparison_id"]] = test
-    results = []
-    for comparison_id, arms in sorted(found.items()):
-        if len(arms) < 2:
-            continue
-        summaries = []
-        for arm_id, pairs in sorted(arms.items()):
-            pooled = build_candidate(data, request, pairs[0][0], [d for _, d in pairs])
-            summaries.append(_arm_summary(arm_id, request, pooled))
-        results.append(
-            {
-                "comparison_id": comparison_id,
-                "arms": summaries,
-                "changed_element": notes[comparison_id]["changed_element"],
-                "held_fixed": notes[comparison_id]["held_fixed"],
-                "assignment": notes[comparison_id]["assignment_method"],
-            }
-        )
-    return results
+                records.setdefault(test["comparison_id"], []).append(test)
+    return [
+        _summarise(data, request, comparison_id, arms, records[comparison_id])
+        for comparison_id, arms in sorted(found.items())
+        if len(arms) >= 2
+    ]
+
+
+def _summarise(
+    data: Dataset,
+    request: Request,
+    comparison_id: str,
+    arms: dict[str, list[tuple[Row, Row]]],
+    records: list[Row],
+) -> dict[str, Any]:
+    """Per-arm figures. A batch from a market the case cannot book breaks the comparison."""
+    summaries = []
+    left_out_usd = 0.0
+    for arm_id, pairs in sorted(arms.items()):
+        inside = [pair for pair in pairs if pair[0]["eligible"]]
+        if inside and len(inside) < len(pairs):
+            left_out_usd += sum(d["spend_usd"] for s, d in pairs if not s["eligible"])
+            pairs = inside
+        pooled = build_candidate(data, request, pairs[0][0], [d for _, d in pairs])
+        summaries.append(_arm_summary(arm_id, request, pooled))
+    result = {
+        "comparison_id": comparison_id,
+        "arms": summaries,
+        "changed_element": records[-1]["changed_element"],
+        "held_fixed": records[-1]["held_fixed"],
+        "assignment": records[-1]["assignment_method"],
+    }
+    if left_out_usd:
+        reason = break_reason([r["assignment_method"] for r in records])
+        result["not_fair"] = reason
+        result["left_out_usd"] = round(left_out_usd, 2)
+    return result
 
 
 def _arm_summary(arm_id: str, request: Request, pooled: Candidate) -> dict[str, Any]:
@@ -73,6 +92,14 @@ def result_text(request: Request, test: dict[str, Any]) -> str:
             verdict = "passes" if arm["meets_limit"] else "fails"
             check = f"{request.secondary_metric} {arm['secondary_pct']}% {verdict}"
         parts.append(f"{arm['arm_id']} ({arm['ad_id']}): {cost}, {check}.")
+    if test.get("not_fair"):
+        warning = (
+            f"{UNFAIR}: {test['not_fair']} A batch from outside this request's markets "
+            f"(${test['left_out_usd']:g}) is left out of these figures."
+        )
+        parts.insert(0, warning)
+    elif several_changes(test["changed_element"]):
+        parts.append("More than one thing changed, so the result belongs to the whole ad.")
     return " ".join(parts)
 
 
