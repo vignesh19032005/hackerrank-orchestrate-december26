@@ -236,3 +236,57 @@ def test_a_refill_from_outside_the_market_is_reported_and_not_pooled() -> None:
     assert finding.startswith("Not a fair comparison: The refill used another list.")
     assert "on $50)" in finding and "$20" in finding
     assert "Test ab-test_1 is not a fair comparison." in row["rationale"]
+
+
+class Reviewer(ScriptedModel):
+    """Objects to any text containing one word."""
+
+    def structured(
+        self, messages: list[Message], schema: dict[str, Any], max_tokens: int = 0
+    ) -> dict[str, Any]:
+        fine = "sells more" not in messages[-1]["content"]
+        return {"answers_request": True, "claims_supported": fine, "problem": "" if fine else "x"}
+
+
+class Rewriter(ScriptedModel):
+    """Writes the honest text first, then whatever correction the test chose."""
+
+    def __init__(self, correction: str) -> None:
+        super().__init__(HONEST)
+        self.correction = correction
+
+    def structured(
+        self, messages: list[Message], schema: dict[str, Any], max_tokens: int = 0
+    ) -> dict[str, Any]:
+        if "reviewer questions" in messages[-1]["content"]:
+            self.rationale = self.correction
+        return super().structured(messages, schema, max_tokens)
+
+
+def _reviewed(correction: str) -> str:
+    request = Request(
+        case_id="case_t",
+        campaign_id="k",
+        question="Which ad should we fund?",
+        as_of="2026-01-10",
+        decision_deadline="2026-01-12",
+        budget_usd=100.0,
+        objective="max_confirmed_outcomes",
+        success_event="order",
+        outcome_value_usd=None,
+        incentive_cost_usd=None,
+        secondary_metric="return_rate",
+        secondary_operator="<=",
+        secondary_limit_pct=8.0,
+    )
+    model: Any = Rewriter(correction)
+    reviewer: Any = Reviewer(HONEST)
+    agent = CampaignAgent(TwoAds(), model, SETTINGS, reviewer=reviewer)
+    return agent.run(request)[0]["rationale"]
+
+
+def test_a_reviewed_correction_is_kept_only_when_it_passes_the_checks() -> None:
+    better = "Fund ad_1 to its cap. It clears the 8% return limit and ad_2 does not."
+    assert _reviewed(better) == better
+    invented = "Fund ad_1 to its cap. It will earn $9999, inside the 8% return limit."
+    assert _reviewed(invented) == HONEST

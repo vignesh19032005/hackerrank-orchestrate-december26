@@ -48,6 +48,7 @@ class Settings:
     writer_model: str = os.environ.get("CAMPAIGN_WRITER_MODEL") or os.environ.get(
         "CAMPAIGN_AGENT_MODEL", "gemma4:12b"
     )
+    reviewer_model: str = os.environ.get("CAMPAIGN_REVIEWER_MODEL", "")
     seed: int = 7
     temperature: float = 0.0
     context_tokens: int = 16384

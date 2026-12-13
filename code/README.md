@@ -43,8 +43,11 @@ The model reads and judges. Python does every number and every hard limit.
 | Check placement rules against the real image or video frames | model | `agent/creative.py` |
 | Costs, rates, pending results, the money split | code | `agent/metrics.py`, `agent/allocate.py` |
 | Test cost, test timing, completed A/B results, reference deliveries | code | `agent/experiments.py` |
-| Gather evidence with tools the model chooses, then explain | model | `agent/loop.py`, `agent/tools.py` |
-| Always read funded creatives, their video segments and completed tests | code | `agent/loop.py` |
+| The steps of one case, in order | code | `agent/loop.py` |
+| Gather evidence with tools the model chooses, then explain | model | `agent/explain.py`, `agent/tools.py` |
+| Always read funded creatives, their video segments and completed tests | code | `agent/explain.py` |
+| Comparison and citation columns | code | `agent/records.py` |
+| Optional second-model review, off by default and not used for the submitted run | model, checked by code | `agent/review.py` |
 | Test decision rule and held-fixed list from the real goal and limit | code | `agent/experiments.py` |
 | Why money is left over, and whether anything is still unsettled | code | `agent/leftover.py` |
 | Tolerance, room left, funnel share and test shortfall when the request asks | code | `agent/answers.py` |
@@ -83,13 +86,26 @@ request and are supported. A rule breach is FAIL; a judge concern is REVIEW.
 
 `evaluation/compare.py` scores against the worked sample plans.
 
+## Measured on the 37 worked samples
+
+| What | Result |
+|---|---|
+| Money split identical to the sample | 37 of 37 |
+| Sample comparisons found / missed / extra | 9 / 0 / 4 |
+| Sample creative picks found / missed / extra | 6 / 1 / 4 |
+| Sample citations found / missed / extra | 719 / 33 / 15 |
+
+These samples were also used while building, so they are not an unseen test. Tried and not
+kept: a hosted 120B model matched comparisons and citations slightly better, but added more
+than twice the extra creative picks and swapped two markets in one explanation.
+
 ## Cost and reproducibility
 
-- Reading, image checks and tool choice run locally. The writer used Gemini's free tier, so no
-  money was paid. Token counts are in `evaluation/usage_report.md`.
-- With a hosted writer, the request text, its records and notes are sent to Google. Free-tier
-  content may be used by Google to improve its products.
-- If the hosted writer is out of quota or unavailable after repeated retries, the local model
+- The submitted run used local models only, so no money was paid. Token counts are in
+  `evaluation/usage_report.md`.
+- A hosted writer or reviewer is optional. With one, the request text, its records and notes are
+  sent to that provider, and free-tier content may be used to improve its products.
+- If a hosted writer is out of quota or unavailable after repeated retries, the local model
   writes that case instead; the run log and the case trace record it.
 - Temperature 0 (and a fixed seed locally). Results can still differ with another GPU, Ollama
   version or a changed hosted model.

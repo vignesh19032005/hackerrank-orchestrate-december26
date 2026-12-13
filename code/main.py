@@ -47,7 +47,8 @@ def main() -> None:
     llm = make_client(SETTINGS)
     names = [n.strip() for n in SETTINGS.writer_model.split(",") if n.strip()]
     writers = [make_client(SETTINGS, n) for n in names if n != llm.model]
-    agent = CampaignAgent(Dataset(SETTINGS.data_dir), llm, SETTINGS, writers)
+    reviewer = make_client(SETTINGS, SETTINGS.reviewer_model) if SETTINGS.reviewer_model else None
+    agent = CampaignAgent(Dataset(SETTINGS.data_dir), llm, SETTINGS, writers, reviewer)
     log.info("agent model %s, writers %s", llm.model, [w.model for w in writers])
     SETTINGS.trace_dir.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +82,7 @@ def main() -> None:
     log.info("local fallbacks: %s of %s requests %s", len(fallbacks), len(rows), fallbacks[:20])
     if not partial:
         roles = [("agent", llm)] + [("writer", w) for w in writers if w.usage.calls]
+        roles += [("reviewer", reviewer)] if reviewer else []
         save_run_stats(CODE_DIR / "evaluation", roles, len(rows))
     log.info("wrote %s rows to %s; agent %s", len(rows), output, llm.usage)
     for writer in writers:
