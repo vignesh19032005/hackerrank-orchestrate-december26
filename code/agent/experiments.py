@@ -76,6 +76,17 @@ def result_text(request: Request, test: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+_PER_ARM = re.compile(
+    r"\$(\d+(?:\.\d+)?)(?:[- ]per[- ]arm| (?:of media )?(?:for|per) (?:each )?arm)", re.I
+)
+
+
+def _stated_per_arm(question: str) -> float:
+    """Media per arm written in the request itself."""
+    found = _PER_ARM.search(question)
+    return float(found.group(1)) if found else 0.0
+
+
 def price_test(
     request: Request,
     rules: QuestionRules,
@@ -85,6 +96,7 @@ def price_test(
     """Cost, budget fit and timing of a two-arm test, if prices were quoted."""
     terms = next((n.test_terms for n in notes if n.test_terms), {})
     media = rules.test_media_per_arm_usd or float(terms.get("media_per_arm_usd") or 0)
+    media = media or _stated_per_arm(request.question)
     if not media:
         return {}
     fee = rules.test_setup_fee_usd or float(terms.get("setup_fee_usd") or 0)

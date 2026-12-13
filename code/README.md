@@ -12,8 +12,8 @@ Recommends which ads to fund, where, and how much, for each request in
 4. Choose the models: copy `.env.example` to `.env`. `CAMPAIGN_AGENT_MODEL` reads requests,
    notes and images and picks tools; `CAMPAIGN_WRITER_MODEL` writes the explanation. The
    submitted run listed `gemini-3.5-flash-lite,gemini-3.1-flash-lite` (needs `GEMINI_API_KEY`).
-   Daily free quotas ran out during the run: 3.1 Flash-Lite wrote 153 explanations and
-   `gemma4:12b` wrote the other 347.
+   The daily free quota was already used up when the final run started, so `gemma4:12b`
+   wrote 499 of the 500 explanations and `gemini-3.1-flash-lite` wrote one.
    Leave the writer unset to run fully locally.
 5. Point the code at the kickoff dataset if it is not in `../dataset`:
    set `CAMPAIGN_DATA_DIR`. Set `CAMPAIGN_OLLAMA_HOST` if Ollama is not at `http://[::1]:11434`.
@@ -48,6 +48,7 @@ The model reads and judges. Python does every number and every hard limit.
 | Always read funded creatives, their video segments and completed tests | code | `agent/loop.py` |
 | Test decision rule and held-fixed list from the real goal and limit | code | `agent/experiments.py` |
 | Why money is left over, and whether anything is still unsettled | code | `agent/leftover.py` |
+| Tolerance, room left, funnel share and test shortfall when the request asks | code | `agent/answers.py` |
 | Re-check limits, cited IDs and every figure; ask for a repair | code | `agent/verify.py` |
 
 Guards on model output:

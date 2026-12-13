@@ -134,6 +134,22 @@ def comparison_problems(comparisons: list[Any]) -> list[str]:
     return problems
 
 
+_RAW_NAME = re.compile(r"\bscope_\d+\b|\b[a-z]+(?:_[a-z]+)+\b")
+_ASKS_ROOM = re.compile(r"another dollar|how much room|still have room|could still expand", re.I)
+
+
+def wording_problems(request: Request, text: str) -> list[str]:
+    """The explanation must be readable, state the limit and answer a question about room."""
+    problems = []
+    if _RAW_NAME.search(text):
+        problems.append("rationale uses internal IDs or field names")
+    if "limit" not in text.lower() and f"{request.secondary_limit_pct:g}%" not in text:
+        problems.append("rationale does not state the limit")
+    if _ASKS_ROOM.search(request.question) and "room" not in text.lower():
+        problems.append("the request asks about room and the rationale does not answer")
+    return problems
+
+
 def rationale_problems(row: Row, campaign_ads: set[str]) -> list[str]:
     text = row["rationale"].strip()
     if len(text) < 60:
@@ -151,6 +167,8 @@ def row_problems(data: Dataset, request: Request, row: Row) -> dict[str, list[st
     ads = {a["ad_id"] for a in data.ads.values() if a["campaign_id"] == request.campaign_id}
     return {
         "evidence": evidence_problems(data, request, parsed["evidence_refs_json"], allocations),
-        "reasoning": comparison_problems(parsed["comparisons_json"]) + rationale_problems(row, ads),
+        "reasoning": comparison_problems(parsed["comparisons_json"])
+        + rationale_problems(row, ads)
+        + wording_problems(request, row["rationale"]),
         "decision": decision_problems(data, request, row, allocations),
     }

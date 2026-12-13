@@ -1,7 +1,7 @@
-<!-- prompt: final_answer v3 -->
+<!-- prompt: final_answer v4 -->
 Now give your answer as JSON.
 
-rationale: at most 3 short sentences, under 260 characters in total, in the voice of an analyst talking to the client. Say the decision, the one or two figures that decide it, why the tempting alternative lost, and, if money is left over, the calculated reason for it. Mention waiting only for something listed under "Results not settled yet" or named as pending in an account note; never say that nothing is pending. Do not list every allocation; the table already does. Write complete plain sentences, use only numbers that appear above, do no arithmetic of your own, and check which figure is larger before calling one higher.
+rationale: at most 3 short sentences, under 260 characters in total, in the voice of an analyst talking to the client. Say the decision, the one or two figures that decide it, why the tempting alternative lost, and, if money is left over, the calculated reason for it. Mention waiting only for something listed under "Results not settled yet" or named as pending in an account note; never say that nothing is pending. Do not list every allocation; the table already does. Always name the limit and whether the funded ad is inside it. If the request asks for a share or rate shown on a "Computed" line, state it. Failures still allowed, room left and margins are added by code after your text, so do not state them. Use market names, not scope IDs or field names. Write complete plain sentences, use only numbers that appear above, do no arithmetic of your own, and check which figure is larger before calling one higher.
 
 Style examples (invented cases, copy the style only):
 - "Book the plain caption. The bundle video is cheaper per order, but 14% returns miss the 9% limit. The $20 left over has no room because Denver is at its cap."

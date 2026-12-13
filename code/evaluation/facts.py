@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 
-from agent.allocate import current_limit
+from agent.allocate import Allocation, current_limit
+from agent.answers import asked_figures, computed_shares
 from agent.db import Dataset, Request
 from agent.metrics import candidates
 from config import SETTINGS
@@ -44,5 +45,12 @@ def _trace_lines(case_id: str) -> list[str]:
 def judge_facts(data: Dataset, request: Request, row: dict[str, str]) -> str:
     refs = json.loads(row["evidence_refs_json"])
     lines = _limit_lines(data, request) + _trace_lines(request.case_id)
+    plan = [
+        Allocation(a["ad_variant_id"], a["scope"]["scope_id"], a["allocation_usd"])
+        for a in json.loads(row["allocations_json"])
+    ]
+    options = candidates(data, request)
+    lines += asked_figures(data, request, options, plan)
+    lines += computed_shares(data, request, options)
     lines += [f"{r['source_id']}: {r['detail']}" for r in refs]
     return "\n".join(lines)

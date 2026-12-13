@@ -43,7 +43,7 @@ def without_waiting(text: str) -> str:
     return " ".join(kept)
 
 
-def _blocker(
+def blocker(
     data: Dataset, request: Request, terms: Terms, option: Candidate, funded_usd: float
 ) -> str:
     """The first hard rule that stops this ad from taking more money, if any."""
@@ -90,7 +90,7 @@ def why_left(
             reasons.append(f"{scope['region']} is filled to its ${cap:g} cap")
             continue
         blockers = [
-            _blocker(data, request, terms, o, funded.get((o.ad_id, o.scope_id), 0.0))
+            blocker(data, request, terms, o, funded.get((o.ad_id, o.scope_id), 0.0))
             for o in options
             if o.scope_id == scope["scope_id"]
         ]

@@ -117,11 +117,13 @@ class ScriptedModel:
         }
 
 
-def run(rationale: str) -> tuple[dict[str, str], dict[str, Any]]:
+def run(
+    rationale: str, question: str = "Which ad should we fund?"
+) -> tuple[dict[str, str], dict[str, Any]]:
     request = Request(
         case_id="case_t",
         campaign_id="k",
-        question="Which ad should we fund?",
+        question=question,
         as_of="2026-01-10",
         decision_deadline="2026-01-12",
         budget_usd=100.0,
@@ -169,3 +171,18 @@ def test_a_capitalised_record_name_is_not_read_as_a_figure() -> None:
     row, trace = run(text)
     assert row["rationale"] == text
     assert not trace["degraded"]
+
+
+def test_asked_figures_are_answered_by_code() -> None:
+    question = "How many more returns can ad_1 tolerate, and would a market have room?"
+    row, _ = run(HONEST, question)
+    assert "4 of 100, at most 8 allowed" in row["rationale"]
+    assert "20 of 100" in row["rationale"]
+    assert "Room left: Boston $0 usable." in row["rationale"]
+
+
+def test_the_limit_is_stated_and_internal_names_are_replaced() -> None:
+    row, _ = run("Fund ad_1 in scope_1 because its max_confirmed_outcomes are the best we have.")
+    assert "scope_1" not in row["rationale"]
+    assert "max confirmed outcomes" in row["rationale"]
+    assert "Limit check against the 8% maximum return rate: ad_1 4%." in row["rationale"]

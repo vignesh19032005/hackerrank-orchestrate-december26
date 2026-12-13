@@ -4,26 +4,18 @@
   {
    "role": "agent",
    "model": "gemma4:12b",
-   "calls": 2015,
-   "input_tokens": 2174451,
-   "output_tokens": 454106,
-   "seconds": 6172.029999999992
-  },
-  {
-   "role": "writer",
-   "model": "gemini-3.5-flash-lite",
-   "calls": 3,
-   "input_tokens": 4424,
-   "output_tokens": 378,
-   "seconds": 3.42
+   "calls": 2166,
+   "input_tokens": 2465332,
+   "output_tokens": 492946,
+   "seconds": 6766.849999999987
   },
   {
    "role": "writer",
    "model": "gemini-3.1-flash-lite",
-   "calls": 152,
-   "input_tokens": 255404,
-   "output_tokens": 111242,
-   "seconds": 496.45000000000016
+   "calls": 1,
+   "input_tokens": 1455,
+   "output_tokens": 315,
+   "seconds": 1.84
   }
  ]
 }

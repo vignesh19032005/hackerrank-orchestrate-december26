@@ -9,6 +9,7 @@ from dataclasses import asdict
 from typing import Any
 
 from agent.allocate import Allocation, Terms, allocate, current_limit, quote_booking
+from agent.answers import computed_shares, finish
 from agent.creative import CreativeViewer
 from agent.db import Dataset, Request
 from agent.experiments import (
@@ -107,14 +108,15 @@ class CampaignAgent:
             if _asks_about_creative(request, rules)
         ]
         evidence = _supporting(read, creative, bool(rules.required_creative or creative))
+        comparisons = self._comparisons(request, rules, plan, notes, tests, answer)
         row = build_row(
             request,
             plan,
             [metric_record(request, terms, o) for o in options],
             creative,
-            self._comparisons(request, rules, plan, notes, tests, answer),
+            comparisons,
             evidence,
-            answer["rationale"],
+            finish(answer["rationale"], self.data, request, options, plan, terms, comparisons),
         )
         return row, trace
 
@@ -132,7 +134,7 @@ class CampaignAgent:
             [],
             self._comparisons(request, QuestionRules(), plan, {}, tests, {}),
             self._evidence(request, options, plan, tests, toolbox),
-            self._summary(request, options, plan, terms),
+            finish(self._summary(request, options, plan, terms), self.data, request, options, plan),
         )
         trace = {"case_id": request.case_id, "steps": [], "degraded": [f"agent failed: {error}"]}
         return row, trace
@@ -284,6 +286,7 @@ class CampaignAgent:
             lines.append(f"Why money is left over (calculated): {'; '.join(left)}.")
         waiting = waiting_items(request, options)
         lines.append(f"Results not settled yet: {'; '.join(waiting) or 'none'}.")
+        lines += computed_shares(self.data, request, options)
         if _asks_about_creative(request, rules):
             lines.append(
                 "The request asks about creative: give at least one creative_recommendations "
